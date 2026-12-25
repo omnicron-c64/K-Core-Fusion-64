@@ -1,0 +1,38 @@
+name: Compatibility report
+description: Tell us how K-Core runs on your C64, also when all is well
+title: "[Tested] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        So far K-Core has been tested on one C64. Your result helps others. **Issues are public:** leave out the "Key:" line of System Information.
+  - type: input
+    id: version
+    attributes:
+      label: K-Core version
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Your C64
+      description: PAL or NTSC, board number, SID type or types, old or new CIAs
+    validations:
+      required: true
+  - type: input
+    id: pi
+    attributes:
+      label: Raspberry Pi and power supply
+    validations:
+      required: true
+  - type: input
+    id: display
+    attributes:
+      label: Display
+      description: Make and model, and whether HDMI Sync works
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you try, and how did it go?
+    validations:
+      required: true

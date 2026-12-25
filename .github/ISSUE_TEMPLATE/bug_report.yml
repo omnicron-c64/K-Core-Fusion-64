@@ -1,0 +1,90 @@
+name: Problem report
+description: Something does not work as it should
+title: "[Problem] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public. Keep your network key private.** System Information (F4) shows a line that starts with "Key:". Cover it in photos and leave it out of text. Leave out passwords too.
+
+        Before you report: try 1 MHz, with the second drive off and no cartridge image. Check the lines "Power" and "CPU limit" in System Information.
+  - type: input
+    id: version
+    attributes:
+      label: K-Core version
+      description: The first line of System Information (F4)
+      placeholder: "3.14"
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Your C64
+      description: PAL or NTSC, board number, SID type, old or new CIAs, as far as you know
+      placeholder: PAL C64G, board 250469, 8580 SID, new CIAs
+    validations:
+      required: true
+  - type: input
+    id: pi
+    attributes:
+      label: Raspberry Pi and power supply
+      placeholder: 3B+, external 5 V supply
+    validations:
+      required: true
+  - type: input
+    id: program
+    attributes:
+      label: Program, disk or cartridge
+      description: Name, version and file type. Please don't attach ROMs or commercial games.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you saw or heard, and any message on the screen. You can drop photos here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, from switching on
+      placeholder: |
+        1. Mounted the disk on drive 8
+        2. Typed LOAD"*",8,1
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: If you can, say how it behaves on a real C64 or in VICE
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once so far
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Settings you changed
+      placeholder: 48 MHz, HDMI Sync on
+  - type: textarea
+    id: info
+    attributes:
+      label: System Information and log
+      description: What looks relevant from F4, and from F5, Developer, Show Log. Without the "Key:" line.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: My text and pictures show no network key and no password.
+          required: true
+        - label: I searched the existing issues.
+          required: true
