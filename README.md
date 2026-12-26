@@ -10,7 +10,7 @@ the picture over HDMI or composite video. The C64's own SID, CIAs, keyboard,
 joysticks and serial port stay in use. The C64 is not modified.
 
 [Website](https://kcore64.com) ·
-[Download](../../releases) ·
+[Download](https://kcore64.com/release.html) ·
 [Install](#install) ·
 [Documentation](#documentation) ·
 [Report a problem](#report-a-problem)
@@ -36,6 +36,7 @@ joysticks and serial port stay in use. The C64 is not modified.
 |---|---|
 | **Graphics** | The features of [VIC-II Kawari](https://github.com/randyrossi/vicii-kawari): more colors, higher resolutions, 80 columns, its own video memory. PAL and NTSC. HDMI or composite video |
 | **Speed** | The normal 1 MHz, or up to 64 MHz, set in the menu or switched by programs that know the turbo registers of the Ultimate 64 or C64 Ultimate |
+| **Ultimate software** | Runs a number of programs made for the Ultimate 64 and C64 Ultimate, such as UltimateDemo2026, Ultiverzum, Mandelbrot Upic and Doom C64U. [Pictures and details](https://kcore64.com/ultimate.html) |
 | **Memory** | REU up to 16 MB, with images on the SD card |
 | **Drives** | Two internal drives, 1541 or 1581, for D64, G64, D81, 720 KB PC disks and 1.6 MB HD disks. JiffyDOS and DolphinDOS 2 with your own ROMs. Real drives work too |
 | **Cartridges** | `.crt` files, also EasyFlash and GMod2 with saving, and freezers such as Retro Replay, Action Replay and Super Snapshot 5 |
@@ -198,6 +199,7 @@ as well.
 
 K-Core Fusion 64 is an independent project by omnicron, and stands on the work of others:
 
+- **Ultimate 64 and C64 Ultimate**, the model for the turbo registers, Command Interface and REST API: Gideon Zweijtzer
 - **RAD**, the expansion board and its C64 bus access: Carsten Dachsbacher (Frenetic)
 - **VICE**, for the 6510, CIA, VIC-II and drive emulation: the VICE team
 - **VIC-II Kawari**, the graphics: Randy Rossi
