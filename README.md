@@ -92,9 +92,9 @@ off. Everything else about ROMs is in [NO-ROMS.md](docs/NO-ROMS.md).
 
 **With Windows 10 or 11**
 
-1. Download `K-Core Installer.exe` from [Releases](../../releases). It is not signed, so
+1. Download `K-Core-Installer.exe` from [Releases](../../releases). It is not signed, so
    Windows may warn that it does not know it. `SHA256SUMS.txt` there has its checksum.
-2. Put the microSD card in the PC and start `K-Core Installer.exe`.
+2. Put the microSD card in the PC and start `K-Core-Installer.exe`.
 3. Choose the card and the picture output that fits your C64 and display: 50 Hz
    for PAL, 60 Hz for NTSC.
 4. Add your drive ROMs on the "ROMs" tab if you have them, then click Install.
