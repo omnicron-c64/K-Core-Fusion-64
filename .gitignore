@@ -1,0 +1,15 @@
+build/
+.deps/
+dist/
+__pycache__/
+*.o
+*.elf
+*.img
+baremetal/net_key.h
+machine/pi/*.lst
+machine/pi/*.map
+machine/pi/*.d
+*.lst
+*.map
+*.d
+*.pyc

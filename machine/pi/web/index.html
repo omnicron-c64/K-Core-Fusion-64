@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-Core Fusion 64</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Crect width=%2248%22 height=%2248%22 rx=%2210%22 fill=%22%23b7a0ff%22/%3E%3Cpath d=%22M12 11h7v11l10-11h9L25 25l13 12h-10l-9-9v9h-7z%22 fill=%22%2313121b%22/%3E%3Cpath d=%22M29 32h9v5h-9z%22 fill=%22%236ae1ed%22/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eceaf4,#15131f);--card:light-dark(#fff,#1f1c2e);--line:light-dark(#d5d1e6,#35304d);
+--text:light-dark(#211d33,#eceaf6);--dim:light-dark(#625c7d,#a39dbd);--accent:light-dark(#4a3fb0,#a79ff5);--on-accent:light-dark(#fff,#15131f);
+--read:light-dark(#1b8a72,#52d3b4);--write:light-dark(#c2462c,#ff8f70);--off:light-dark(#dedbea,#2b273d)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+main,header{max-width:60rem;margin:0 auto;padding:0 1rem}
+header{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:baseline;padding-top:1.25rem;padding-bottom:1rem}
+h1{font-size:1.5rem;margin:0;letter-spacing:-.01em}
+h1 svg{width:2.25rem;height:2.25rem;margin-right:.65rem;vertical-align:middle;position:relative;top:-.1rem}
+h2{font-size:1.05rem;margin:0}
+header span{color:var(--dim)}
+#net{margin-left:auto}
+main{display:grid;gap:1rem;grid-template-columns:1fr 1fr;padding-bottom:6rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.15rem;min-width:0}
+.wide{grid-column:1/-1}
+@media(max-width:44rem){main{grid-template-columns:1fr}#net{margin-left:0}}
+.top{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;margin-bottom:.8rem}
+.lamps{display:flex;flex-wrap:wrap;gap:.75rem 2rem;align-items:center;margin-bottom:1rem}
+.lamp{display:flex;align-items:center;gap:.5rem}
+.lamp i{width:.85rem;height:.85rem;border-radius:50%;background:var(--off);border:1px solid var(--line)}
+.lamp.on i{background:var(--read);border-color:transparent}
+#led.on i{background:var(--write);box-shadow:0 0 .5rem var(--write)}
+#track{font-size:2.2rem;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;min-width:2.4ch;margin-left:.3rem;display:inline-block}
+#map{display:grid;grid-template-columns:repeat(var(--n,35),1fr);gap:2px;height:3.2rem;align-items:end}
+#map i{position:relative;height:100%;background:var(--off);border-radius:2px;overflow:hidden}
+#map i::after{content:"";position:absolute;inset:0;background:var(--c,var(--read));opacity:var(--a,0);transition:opacity .4s}
+#map i.head{outline:2px solid var(--text);outline-offset:1px;z-index:1}
+#scale{display:flex;justify-content:space-between;color:var(--dim);font-size:.85rem;margin-top:.4rem}
+.key{display:inline-block;width:.7rem;height:.7rem;border-radius:2px;margin:0 .35rem 0 .9rem}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.3rem 1rem;margin:0 0 1rem}
+dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+button,.pick{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:7px;padding:.4rem .85rem;cursor:pointer}
+button:hover,.pick:hover{border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default;border-color:var(--line)}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:.5rem}
+#drop{border:2px dashed var(--line);border-radius:10px;padding:1.4rem 1rem;text-align:center;margin-bottom:.8rem}
+#drop.over{border-color:var(--accent)}
+#drop p{margin:0 0 .8rem}
+.dim{color:var(--dim)}
+#tools{margin:.5rem 0 .7rem;align-items:center}
+#alllab{margin-left:.3rem}
+#files.over{outline:2px dashed var(--accent);outline-offset:-6px}
+#file,#up{position:absolute;opacity:0;width:1px;height:1px}
+#file:focus-visible+label,#up:focus-visible+label{outline:2px solid var(--accent);outline-offset:2px}
+dialog{background:var(--card);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:1.1rem 1.3rem;width:min(24rem,calc(100% - 2rem))}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+dialog label{display:block;margin:.7rem 0}
+dialog input,dialog select{display:block;width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.4rem .6rem}
+#di{width:4rem}
+#dn,#di{text-transform:uppercase}
+#bar{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);width:min(34rem,calc(100% - 2rem));background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:.7rem 1.1rem;box-shadow:0 .4rem 1.5rem rgb(0 0 0/.3);z-index:5}
+#msg{margin:0;overflow-wrap:anywhere}
+#keyform,#stop{margin-top:.5rem}
+#msg.bad{color:var(--write)}
+#key{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.4rem .6rem;width:100%;margin:.5rem 0}
+#where{display:flex;flex-wrap:wrap;gap:.2rem;align-items:center;min-width:0}
+#where button{padding:.15rem .5rem;border-color:transparent;color:var(--accent);overflow-wrap:anywhere}
+#where button:hover{border-color:var(--accent)}
+#where button:last-child{color:var(--text);font-weight:600}
+#find{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.3rem .6rem;width:12rem;max-width:100%}
+#list{list-style:none;margin:0;padding:0;max-height:24rem;overflow:auto;border-top:1px solid var(--line)}
+#list li{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem .75rem;align-items:center;border-bottom:1px solid var(--line);padding:.3rem .25rem}
+#list .name{flex:1 1 6.5rem;min-width:0;overflow-wrap:anywhere}
+#list button.name{text-align:left;border-color:transparent;padding:.2rem .3rem;margin:-.1rem 0;font-weight:600}
+#list button:not(.name){padding:.15rem .7rem}
+#list .size{color:var(--dim);font-size:.85rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+#say2{margin:.7rem 0 0}
+#pages{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.9rem}
+#pages button{width:100%;padding:.5rem;display:block;text-align:center;font-size:.85rem}
+#pages .sheet{display:grid;place-items:center;aspect-ratio:8/11;margin-bottom:.4rem;background:#fff;color:#625c7d;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+#pages canvas,#pages img{width:100%;height:100%;object-fit:contain;object-position:top;display:block}
+#pages span{display:block;overflow-wrap:anywhere}
+#older{margin-top:.9rem}
+#say3{margin:.7rem 0 0}
+#page{width:min(64rem,calc(100% - 1rem));max-width:none;height:calc(100% - 1rem);max-height:none;padding:.8rem}
+#page[open]{display:flex;flex-direction:column;gap:.7rem}
+#page .top{margin:0}
+#paper{flex:1;min-height:0;overflow:auto;background:var(--off);border-radius:7px;text-align:center}
+#paper:focus-visible{outline-offset:-2px}
+#paper img{display:block;margin:0 auto;background:#fff;max-width:100%;max-height:100%;cursor:zoom-in}
+#paper.big img{max-width:none;max-height:none;cursor:zoom-out}
+#paper pre{margin:0;padding:1rem;background:#fff;color:#111;text-align:left;min-height:100%;width:max-content;min-width:100%;font:14px/1.35 ui-monospace,Consolas,monospace}
+#paper p{padding:2rem 1rem;margin:0}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="10" fill="#b7a0ff"/><path d="M12 11h7v11l10-11h9L25 25l13 12h-10l-9-9v9h-7z" fill="#13121b"/><path d="M29 32h9v5h-9z" fill="#6ae1ed"/></svg>K-Core Fusion 64</h1><span id="ver"></span><span id="sys"></span><span id="net" role="status">Connecting</span></header>
+<main>
+<section class="wide" aria-labelledby="hd">
+  <div class="top"><h2 id="hd">Internal drive</h2><div class="row"><button id="save">Save disk</button><button id="eject">Eject disk</button><button id="power">Switch on</button></div></div>
+  <p id="offnote" class="dim" hidden></p>
+  <div id="live">
+    <div class="lamps">
+      <div><span class="dim">Track</span> <span id="track">18</span></div>
+      <div class="lamp" id="motor"><i></i><span>Motor off</span></div>
+      <div class="lamp" id="led"><i></i><span>LED off</span></div>
+      <div id="mode"></div>
+    </div>
+    <div id="map" aria-hidden="true"></div>
+    <div id="scale"><span>Track 1</span><span><b class="key" style="background:var(--read)"></b>read<b class="key" style="background:var(--write)"></b>written</span><span id="last">35</span></div>
+  </div>
+</section>
+<section class="wide" aria-labelledby="hd2">
+  <div class="top"><h2 id="hd2">Second drive</h2><div class="row"><button id="save2">Save disk</button><button id="eject2">Eject disk</button><button id="power2">Switch on</button><button id="share" title="Real drives and printers on the serial port work beside the internal drives. Give each its own number, and switch this off for demos and copy protected games.">Join C64 IEC bus to internal</button></div></div>
+  <p id="off2" class="dim">Switched off.</p>
+  <div class="lamps" id="live2" style="margin-bottom:0" hidden>
+    <div><span class="dim">Track</span> <span id="track2">18</span></div>
+    <div class="lamp" id="motor2"><i></i><span>Motor off</span></div>
+    <div class="lamp" id="led2"><i></i><span>LED off</span></div>
+    <div id="mode2"></div>
+  </div>
+</section>
+<section class="wide" aria-labelledby="hb" id="files">
+  <div class="top"><h2 id="hb">Files on the C64's drives</h2><input type="search" id="find" placeholder="Filter this folder" aria-label="Filter this folder" autocomplete="off"></div>
+  <nav id="where" aria-label="Folder"></nav>
+  <div id="tools" class="row" hidden><input type="file" id="up" multiple><label for="up" class="pick">Upload files here</label><button id="mk">New folder</button><button id="nd">New disk</button><label id="alllab"><input type="checkbox" id="all"> Show all files</label></div>
+  <ul id="list"></ul>
+  <p id="say2" class="dim" role="status"></p>
+</section>
+<section class="wide" aria-labelledby="hp" id="prints" hidden>
+  <div class="top"><h2 id="hp">Printed pages</h2><div class="row"><button id="finish" title="Stores the page that is in the printer and starts a new one.">Eject page</button></div></div>
+  <ul id="pages"></ul>
+  <button id="older" hidden>Show older pages</button>
+  <p id="say3" class="dim" role="status"></p>
+</section>
+<section aria-labelledby="hl">
+  <h2 id="hl" style="margin-bottom:.8rem">Load a file from this computer</h2>
+  <div id="drop"><p>Drop a PRG, SID, TAP, CRT or disk image here</p>
+    <input type="file" id="file" accept=".prg,.sid,.mod,.med,.tap,.crt,.d64,.g64,.d81,.d8h,.img,.ima,.imd"><label for="file" class="pick">Choose a file</label></div>
+  <label><input type="checkbox" id="run" checked> Start disks with LOAD"*"</label>
+</section>
+<section aria-labelledby="ht" id="tape" hidden>
+  <h2 id="ht" style="margin-bottom:.8rem">Tape</h2>
+  <p id="tname" style="overflow-wrap:anywhere"></p><p class="dim" id="tat"></p>
+  <div class="row"><button data-do="tapeplay" id="tplay">Play</button><button data-do="taperewind">Rewind</button><button data-do="tapeforward">Forward 1 minute</button><button data-do="tapeout">Remove tape</button></div>
+</section>
+<section aria-labelledby="hc">
+  <h2 id="hc" style="margin-bottom:.8rem">C64</h2>
+  <dl><dt>Cartridge</dt><dd id="cart"></dd><dt>KERNAL</dt><dd id="r0"></dd><dt>BASIC</dt><dd id="r1"></dd><dt>Characters</dt><dd id="r2"></dd><dt>1541 ROM</dt><dd id="r3"></dd><dt>1581 ROM</dt><dd id="r4"></dd><dt>REU</dt><dd id="reu"></dd><dt>Modem</dt><dd id="line"></dd></dl>
+  <div class="row"><button data-do="reset">Reset</button><button data-do="reboot">Reboot</button><button data-do="menu" id="menu">Open menu</button><button data-do="uncart" id="uncart">Remove cartridge</button><button id="modem" title="A SwiftLink modem whose telephone line is the network. Choose SwiftLink in a terminal program and dial with ATDT and an address.">Switch modem on</button></div>
+</section>
+</main>
+<dialog id="disk" aria-labelledby="hn"><form method="dialog">
+  <h2 id="hn">New blank disk</h2>
+  <label>Disk name<input id="dn" maxlength="16" autocomplete="off" spellcheck="false"></label>
+  <label>ID<input id="di" maxlength="2" value="64" autocomplete="off" spellcheck="false"></label>
+  <label>Type<select id="dt"><option value="d64">D64 (1541, 664 blocks free)</option><option value="d81">D81 (1581, 3160 blocks free)</option><option value="d8h">D8H (1581 HD, 6320 blocks free)</option><option value="img">IMG (PC disk, 720 KB)</option></select></label>
+  <p class="dim" id="d81note" hidden>With a D81 the internal drive becomes a 1581. It needs the file roms/1581.rom on the SD card.</p>
+  <p class="dim" id="d8hnote" hidden>An HD disk is for a 1581 with an HD ROM and an HD drive. It needs the file roms/1581-hd.rom on the SD card.</p>
+  <p class="dim" id="imgnote" hidden>A PC disk (FAT12) is for a 1581 whose ROM can read it. That needs the file roms/1581-fat12.rom on the SD card.</p>
+  <div class="row"><button class="main" value="ok">Create</button><button value="">Cancel</button></div>
+</form></dialog>
+<dialog id="page" aria-labelledby="pn">
+  <div class="top"><h2 id="pn"></h2><div class="row"><button id="newer">Newer</button><button id="earlier">Older</button><button id="psave">Download</button><button id="pdel">Delete</button><button id="pclose" class="main">Close</button></div></div>
+  <div id="paper" tabindex="0" aria-label="Page"></div>
+</dialog>
+<div id="bar" hidden>
+  <p id="msg" role="status"></p>
+  <button id="stop" hidden>Stop</button>
+  <form id="keyform" hidden>
+    <label for="key">Code from the C64</label>
+    <input type="text" id="key" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="dim" style="margin:.1rem 0 .7rem">On the C64, open the menu with the RAD button, press F5 and choose Network, then Connect a Web Browser. It shows a 6-digit code. You only need it once; this browser stays connected. The long network key works too.</p>
+    <div class="row"><button class="main">Connect</button><button type="button" id="nokey">Cancel</button></div>
+  </form>
+</div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),set=(id,t)=>{const e=$(id);if(e.textContent!==t)e.textContent=t};
+let cart='',menu=0,key='',pending=null,last=null,last2=null,heat=[],busy=false,fails=0,timer=0,polling=false;
+try{key=localStorage.getItem('rad-key')||''}catch(e){}
+for(let t=1;t<=80;t++){$('map').append(document.createElement('i'));heat.push([0,0])}
+const cells=[...$('map').children];
+
+let gone=0;
+function say(t,bad){
+  const m=$('msg');m.textContent=t;m.className=bad?'bad':'';
+  clearTimeout(gone);$('bar').hidden=!t&&$('keyform').hidden;
+  if(t&&!busy)gone=setTimeout(()=>{if($('keyform').hidden)$('bar').hidden=true},bad?12000:5000);
+}
+function show(s){
+  const d=s.drive;
+  set('ver',s.version);
+  set('sys',(s.fps/10).toFixed(1)+' frames/s, '+s.temp+' °C'+(s.mhz>1?', '+s.mhz+' MHz turbo':'')+(s.lowvolt?', LOW VOLTAGE':''));
+  set('net',s.menu?'Menu open: C64 stopped':s.jammed?'The C64 program has crashed':'Running');
+  set('cart',s.cart||'None');set('reu',s.reu?s.reu+' KB':'None');
+  s.rom.forEach((r,i)=>set('r'+i,r));
+  set('menu',s.menu?'Close menu':'Open menu');
+  $('uncart').disabled=!s.cart;
+  const tp=s.tape||{},mm=v=>Math.floor(v/60)+':'+String(v%60).padStart(2,'0');$('tape').hidden=!tp.in;
+  if(tp.in){set('tname',tp.name);set('tat',mm(tp.at)+' of '+mm(tp.of)+(tp.play?tp.motor?', playing':', Play is pressed, motor off':', stopped'));set('tplay',tp.play?'Stop':'Play');$('tplay').dataset.do=tp.play?'tapestop':'tapeplay'}
+  set('power',d.on?'Switch off':'Switch on');$('power').disabled=!d.on&&!d.rom;
+  $('eject').disabled=!d.disk;$('save').disabled=!d.disk||!d.changed&&!!d.own;
+  $('live').hidden=!d.on;$('offnote').hidden=d.on;
+  if(!d.on)set('offnote',d.rom?'Switched off. The C64 uses the drives connected to its serial port, which this page cannot see.':'There is no drive ROM. Put it on the SD card as roms/1541.rom or roms/1581.rom.');
+  set('hd','Drive '+d.no+', internal '+d.type);
+  if(last&&last.type!==d.type)last=null;
+  const tr=d.half/2,most=d.type===1581?80:35;
+  set('track',Number.isInteger(tr)?String(tr):tr.toFixed(1));
+  $('motor').className='lamp'+(d.motor?' on':'');set2('motor','Motor '+(d.motor?'on':'off'));
+  $('led').className='lamp'+(d.led?' on':'');set2('led','LED '+(d.led?'on':'off'));
+  let r=0,w=0;const n=Math.max(most,d.tracks||0,Math.floor(tr));
+  $('map').style.setProperty('--n',n);set('last',String(n));
+  cells.forEach((c,i)=>{
+    const dr=last?(d.read[i]-last.read[i])>>>0:0,dw=last?(d.wrote[i]-last.wrote[i])>>>0:0;r+=dr;w+=dw;
+    const h=heat[i];h[0]=dr?1:h[0]*.82;h[1]=dw?1:h[1]*.82;
+    c.hidden=i>=n;c.className=i+1===Math.floor(tr)?'head':'';
+    c.style.setProperty('--c',h[1]>.12?'var(--write)':'var(--read)');
+    c.style.setProperty('--a',Math.max(h[0]*.85,h[1],(d.read[i]||d.wrote[i])?.16:0).toFixed(2));
+  });
+  set('mode',!d.disk?'No disk':(w?'Writing ':r&&d.motor?'Reading ':'')+(d.name||'Disk inserted')+(d.changed?' (changed, not saved)':''));
+  last=d;cart=s.cart;menu=s.menu;show2(s.drive2);shared=s.share;set('share',shared?'Separate C64 IEC bus':'Join C64 IEC bus to internal');modem=s.modem;set('modem',modem?'Switch modem off':'Switch modem on');set('line',(modem?modem>1?'Turbo232, ':'SwiftLink, ':'')+(s.line||'off')+(s.mrx+s.mtx?` (${s.mrx} bytes received, ${s.mtx} sent)`:''));
+  printer(s.printer||[0]);
+  if(vol!==s.vol){const first=vol<0;vol=s.vol;if(first||!dir)openDir(dir);else checkDrive()}
+}
+/* The second drive, without the track map. */
+let shared=0,modem=0;
+function show2(d){
+  const was=last2;last2=d;if(!d)return;
+  set('hd2','Drive '+d.no+', second'+(d.on?' internal '+d.type:' internal drive'));
+  set('power2',d.on?'Switch off':'Switch on');$('power2').disabled=!d.on&&!d.rom;
+  $('eject2').disabled=!d.disk;$('save2').disabled=!d.disk||!d.changed&&!!d.own;
+  $('live2').hidden=!d.on;$('off2').hidden=d.on;
+  set('off2',d.rom?'Switched off. It works beside the first internal drive.':'There is no drive ROM.');
+  set('track2',String(d.half/2));
+  $('motor2').className='lamp'+(d.motor?' on':'');set2('motor2','Motor '+(d.motor?'on':'off'));
+  $('led2').className='lamp'+(d.led?' on':'');set2('led2','LED '+(d.led?'on':'off'));
+  const sum=a=>a?a.reduce((x,y)=>x+y,0):0,moved=k=>was&&was.on&&d.on&&sum(d[k])!==sum(was[k]);
+  set('mode2',!d.disk?'No disk':(moved('wrote')?'Writing ':moved('read')&&d.motor?'Reading ':'')+(d.name||'Disk inserted')+(d.changed?' (changed, not saved)':''));
+  if(!was||was.on!==d.on||was.no!==d.no)draw();
+}
+function set2(id,t){const e=$(id).lastElementChild;if(e.textContent!==t)e.textContent=t}
+
+async function ask(url,opt,ms,raw){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{...opt,signal:c.signal,cache:'no-store'});if(!r.ok)throw Error(r.status);return raw?await r.blob():await r.json()}finally{clearTimeout(t)}
+}
+/* One request at a time; slow while nothing turns, none while hidden. */
+async function poll(){
+  clearTimeout(timer);
+  if(document.hidden||busy||polling)return;
+  polling=true;
+  try{show(await ask('/web',{},4000));fails=0}
+  catch(e){if(++fails>1)set('net',fails>8?'No answer. Is the C64 switched on?':'Waiting: the C64 is using its serial port')}
+  polling=false;
+  timer=setTimeout(poll,fails?3000:last&&(last.on&&last.motor||last2&&last2.on&&last2.motor)?300:1000);
+}
+/* One command to the RAD, with a file from this computer or (path) from one
+   of its own drives. */
+async function post(what,file,code,extra){
+  const b='rad'+Array.from({length:24},()=>Math.floor(Math.random()*36).toString(36)).join(''),nl='\r\n';
+  const part=n=>'--'+b+nl+'Content-Disposition: form-data; name="'+n+'"'+nl+nl;
+  const body=[part('control'),code||key,nl];
+  if(file&&!file.path)body.push(part('file'),file,nl);
+  body.push('--'+b+'--'+nl);
+  let q='/web?do='+what+(extra||'');
+  if(file&&file.path)q+='&path='+raw(file.path);
+  else if(file&&file.name)q+='&name='+encodeURIComponent(file.name.replace(/[^ -~]/g,'_').slice(-40));
+  return ask(q,{method:'POST',headers:{'Content-Type':'multipart/form-data; boundary='+b},body:new Blob(body)},file||what==='save'?30000:10000,what==='get');
+}
+async function command(what,file){
+  if(busy)return;
+  if(!key){pending=[what,file];askKey('');return}
+  const uncart=(what==='prg'||what==='sid'||what==='mod'||what==='tap'||what==='diskrun')&&last&&cart;
+  if(uncart&&!confirm('The cartridge '+cart+' is attached. Remove it and start '+file.name+'?'))return;
+  busy=true;say(file?(file.path?'Loading ':'Sending ')+file.name:'');
+  let t='',bad=false;
+  try{
+    let r=uncart?await post('uncart'):{ok:1};
+    if(r.ok)r=await post(what,file);
+    if(r.ok){$('keyform').hidden=true;t=file?file.name+({prg:' is starting',sid:' is starting',mod:' is starting',tap:' is starting',tapin:' is in the tape recorder',crt:' is starting',disk:' is in the drive',disk2:' is in the second drive',diskrun:' is in the drive and starting'})[what]:'';try{localStorage.setItem('rad-key',key)}catch(e){}}
+    else if(r.error==='key'){busy=false;pending=[what,file];key='';askKey('That code or key was not accepted. For a new code, choose Connect a Web Browser again.');poll();return}
+    else{t=r.error;bad=true}
+  }catch(e){t='No answer from the RAD. It is silent while the C64 uses its serial port; try again in a moment.';bad=true}
+  busy=false;say(t,bad);poll();
+}
+/* ---- changing files ---- */
+const enc=n=>[...n.normalize('NFC')].map(c=>{
+  if(c>=' '&&c<='~')return /["*:<>?|\\/]/.test(c)?'_':c;
+  const i=CP.indexOf(c);return i<0?'_':String.fromCharCode(128+i)}).join('').replace(/^ +|[. ]+$/g,'')||'_';
+let halt=false;
+/* A command about files, sent again when the C64's serial port made the RAD
+   miss it. Returns '' or what went wrong; 'key' when a code is needed. */
+async function fileDo(what,path,extra,data){
+  for(let n=0;;n++){
+    try{const r=await post(what,data||null,'','&path='+raw(path)+(extra||''));return what==='get'?r:r.ok?'':r.error}
+    catch(e){
+      if(halt)return 'Stopped.';
+      if(n>=20)return 'No answer from the RAD.';
+      say('Waiting for the RAD: the C64 may be using its serial port.');
+      await new Promise(f=>setTimeout(f,2000));
+    }
+  }
+}
+/* Runs f with everything else on hold; asks for the code first if needed. */
+async function change(f){
+  if(busy)return;
+  if(!key){pending=[f];askKey('');return}
+  busy=true;halt=false;
+  let t=await f();
+  busy=false;$('stop').hidden=true;
+  if(t==='key'){key='';pending=[f];askKey('That code or key was not accepted. For a new code, choose Connect a Web Browser again.');poll();return}
+  $('keyform').hidden=true;
+  await openDir(dir,true);
+  say(t&&t.text||t||'',!!t&&!t.text);poll();
+}
+const PIECE=131072;
+async function upload(list,dirs){
+  const to=dir;let done=0,skipped=0,over=null;const total=list.reduce((a,x)=>a+x.file.size,0);let sent=0;
+  if(!to||!list.length&&!dirs.length)return;
+  $('stop').hidden=false;
+  for(const d of dirs){const e=await fileDo('mkdir',to+d);if(e&&e!=='exists')return e==='key'?e:d+': '+e}
+  for(const {name,file} of list){
+    const path=to+name,label=nice(name);let at=0,e='',skip=false;
+    do{
+      if(halt){e='Stopped.';break}
+      say('Uploading '+label+(list.length>1?' ('+(done+skipped+1)+' of '+list.length+')':'')+', '+Math.floor(100*sent/(total||1))+'%');
+      const bit=file.size?file.slice(at,at+PIECE):null;
+      e=bit?await fileDo('put',path,'&at='+at+(over?'&over=1':''),bit):'This file is empty.';
+      if(e==='exists'){
+        if(over===null)over=confirm(label+' is already there. Replace files that already exist?\n\nOK replaces them, Cancel keeps them.');
+        if(over){e='';continue}
+        e='';skip=true;break;
+      }
+      if(e)break;
+      at+=bit.size;sent+=bit.size;
+    }while(at<file.size);
+    if(!e&&!skip)e=await fileDo('done',path,'&size='+file.size);
+    if(e){if(e!=='key'&&at){halt=false;await fileDo('drop',path)}return e==='key'||e==='Stopped.'?e:label+': '+e}
+    if(skip){skipped++;sent+=file.size}else done++;
+  }
+  return {text:(list.length===1&&done?nice(list[0].name)+' is uploaded':done+(done===1?' file':' files')+' uploaded')+(skipped?', '+skipped+' already there':'')};
+}
+const reason=(e,what)=>e==='exists'?'There is already something called '+what+'.':e;
+function rename(name,sub){
+  const n=prompt('New name for '+nice(name),nice(name));if(!n||n===nice(name))return;
+  change(async()=>reason(await fileDo('rename',dir+name,'&to='+raw(dir+enc(n))),n));
+}
+function remove(name,sub){
+  if(confirm('Delete '+(sub?'the folder ':'')+nice(name)+'? This cannot be undone.'))change(()=>fileDo('delete',dir+name));
+}
+async function download(name){
+  const got=[];let at=0,b;
+  /* Any command that needs the code tells whether it is right. */
+  const r=await post('check').catch(()=>({ok:1}));if(!r.ok)return r.error;
+  $('stop').hidden=false;
+  do{
+    if(halt)return 'Stopped.';
+    say('Downloading '+nice(name)+', '+Math.round(at/1024)+' KB');
+    b=await fileDo('get',dir+name,'&at='+at);
+    if(typeof b==='string')return b;
+    got.push(b);at+=b.size;
+  }while(b.size);
+  const a=el('a'),u=URL.createObjectURL(new Blob(got));a.href=u;a.download=nice(name);a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);
+  return {text:nice(name)+' is downloaded'};
+}
+/* The disk in a drive: to its own file, or into the open folder when it came
+   from this computer. */
+function saveDisk(d,unit){
+  if(!d||!d.disk)return;
+  if(!d.own&&!dir){say('Open the folder where this disk should go, then press Save disk again.',true);$('files').scrollIntoView({behavior:'smooth'});return}
+  const path=d.own?'':dir+(enc(d.name).replace(/\.([dg]64|d81|d8h|im[agd])$/i,'')||'disk')+(/\.im[agd]$/i.test(d.name)?'.img':d.hd?'.d8h':d.type===1581?'.d81':'.d64');
+  change(async()=>{
+    say('Saving the disk');
+    let more=unit,e;
+    for(;;){
+      e=await fileDo('save',path,more);
+      if(e==='busy'&&!more.includes('force')){if(!confirm('The drive is still working, so a file on the disk may be incomplete. Save anyway?'))return {text:'Not saved'};more+='&force=1'}
+      else if(e==='exists'&&!more.includes('over')){if(!confirm('There is already a file with this name. Replace it?'))return {text:'Not saved'};more+='&over=1'}
+      else break;
+    }
+    if(e)return e;
+    const s=await ask('/web',{},8000).catch(()=>null);
+    const now=s&&(unit?s.drive2:s.drive);
+    return {text:'The disk is saved'+(now&&now.name?' as '+now.name:'')};
+  });
+}
+$('save').addEventListener('click',()=>saveDisk(last,''));
+$('save2').addEventListener('click',()=>saveDisk(last2,'&unit=2'));
+$('mk').addEventListener('click',()=>{const n=prompt('Name of the new folder');if(n)change(async()=>reason(await fileDo('mkdir',dir+enc(n)),n))});
+/* A blank formatted disk image. */
+const isDisk=x=>/^([dg]64|d81|d8h|im[agd])$/.test(x);
+function blankPc(name){
+  const d=new Uint8Array(737280);
+  const n=(name.toUpperCase().trim().replace(/[^A-Z0-9 -]/g,'_').slice(0,11)||'NO NAME').padEnd(11),put=(at,t)=>{for(let i=0;i<t.length;i++)d[at+i]=t.charCodeAt(i)};
+  d.set([0xeb,0x3c,0x90],0);put(3,'KCORE64 ');
+  d.set([0,2,2,1,0,2,112,0,0xa0,5,0xf9,3,0,9,0,2],11);d[38]=0x29;
+  crypto.getRandomValues(d.subarray(39,43));
+  put(43,n);put(54,'FAT12   ');d.set([0xeb,0xfe],62);d.set([0x55,0xaa],510);
+  for(const f of [512,2048])d.set([0xf9,255,255],f);
+  put(3584,n);d[3595]=8;d[3608]=0x21;
+  return d;
+}
+function blankHd(name,id){
+  const d=new Uint8Array(1638400),b=39*80*256,pet=(at,t,n)=>{for(let i=0;i<n;i++){const c=t.toUpperCase().charCodeAt(i);d[at+i]=i<t.length?(c>=32&&c<=95?c:63):160}};
+  d.set([40,5,0x48,0],b);pet(b+4,name,16);pet(b+20,'',2);pet(b+22,id,2);pet(b+24,'',1);pet(b+25,'3H',2);pet(b+27,'',2);
+  for(let h=0;h<4;h++){
+    const at=b+256*(1+h);
+    d.set(h===3?[0,255,0x48,0xb7]:[40,h+2,0x48,0xb7],at);pet(at+4,id,2);d[at+6]=0xc0;
+    for(let t=0;t<20;t++){const used=h===1&&t===19;d.fill(255,at+17+11*t,at+27+11*t);d[at+16+11*t]=used?74:80;if(used)d[at+17+11*t]=0xc0}
+  }
+  d[b+5*256+1]=255;
+  return d;
+}
+function blankDisk(type,name,id){
+  if(type==='img')return blankPc(name);
+  if(type==='d8h')return blankHd(name,id);
+  const big=type==='d81',d=new Uint8Array(big?819200:174848);
+  const pet=(at,t,n)=>{for(let i=0;i<n;i++){const c=t.toUpperCase().charCodeAt(i);d[at+i]=i<t.length?(c>=32&&c<=95?c:63):160}};
+  if(big){
+    const t40=39*40*256;                              /* track 40: header, two BAM sectors, directory */
+    d.set([40,3,0x44,0],t40);pet(t40+4,name,16);pet(t40+20,'',2);pet(t40+22,id,2);pet(t40+24,'',1);pet(t40+25,'3D',2);pet(t40+27,'',2);
+    for(let b=0;b<2;b++){
+      const at=t40+256*(1+b);
+      d.set(b?[0,255,0x44,0xbb]:[40,2,0x44,0xbb],at);pet(at+4,id,2);d[at+6]=0xc0;
+      for(let t=0;t<40;t++){const used=!b&&t===39;d.set([used?36:40,used?0xf0:255,255,255,255,255],at+16+6*t)}
+    }
+    d[t40+3*256+1]=255;
+  }else{
+    const sec=t=>t<18?21:t<25?19:t<31?18:17,t18=17*21*256;
+    d.set([18,1,0x41,0],t18);
+    for(let t=1;t<=35;t++){
+      let n=sec(t),m=(1<<n)-1;if(t===18){n-=2;m&=~3}
+      d.set([n,m&255,m>>8&255,m>>16&255],t18+4*t);
+    }
+    pet(t18+0x90,name,16);pet(t18+0xa0,'',2);pet(t18+0xa2,id,2);pet(t18+0xa4,'',1);pet(t18+0xa5,'2A',2);pet(t18+0xa7,'',4);
+    d[t18+256+1]=255;
+  }
+  return d;
+}
+$('nd').addEventListener('click',()=>{$('dn').value='';$('disk').returnValue='';$('disk').showModal()});
+$('dt').addEventListener('change',()=>{$('d81note').hidden=$('dt').value!=='d81';$('imgnote').hidden=$('dt').value!=='img';$('d8hnote').hidden=$('dt').value!=='d8h'});
+$('disk').addEventListener('close',()=>{
+  if($('disk').returnValue!=='ok')return;
+  const n=$('dn').value.trim()||'NEW DISK',x=$('dt').value;
+  const file=new Blob([blankDisk(x,n,$('di').value||'64')]),name=enc(n.toLowerCase())+'.'+x;
+  change(async()=>{const r=await upload([{name,file}],[]);return r&&r.text&&!r.text.startsWith('0')?{text:nice(name)+' is created'}:r});
+});
+$('all').addEventListener('change',()=>openDir(dir,true));
+$('stop').addEventListener('click',()=>{halt=true});
+$('up').addEventListener('change',e=>{const l=[...e.target.files].map(f=>({name:enc(f.name),file:f}));e.target.value='';change(()=>upload(l,[]))});
+/* Dropped files and folders, folders with all that is in them. */
+async function gather(items){
+  const list=[],dirs=[];
+  const walk=async(x,at)=>{
+    if(x.isFile)list.push({name:at+enc(x.name),file:await new Promise((y,n)=>x.file(y,n))});
+    else{
+      dirs.push(at+enc(x.name));const rd=x.createReader();
+      for(;;){const l=await new Promise((y,n)=>rd.readEntries(y,n));if(!l.length)break;for(const c of l)await walk(c,at+enc(x.name)+'/')}
+    }
+  };
+  for(const x of items)await walk(x,'');
+  return [list,dirs];
+}
+$('nokey').addEventListener('click',()=>{pending=null;$('keyform').hidden=true;say('')});
+function askKey(t){$('keyform').hidden=false;say(t||'Connect this browser first.',!!t);$('key').focus()}
+$('keyform').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const v=$('key').value.replace(/\s/g,'');
+  if(!v||!pending||busy)return;
+  $('key').value='';key=v;
+  if(/^\d{6}$/.test(v)){
+    key='';busy=true;
+    try{
+      const r=await post('pair',null,v);
+      if(r.ok&&r.key){key=r.key;try{localStorage.setItem('rad-key',key)}catch(e){}$('keyform').hidden=true}
+      else askKey('That code was not accepted. Check it, or choose Connect a Web Browser again for a new one.');
+    }catch(e){askKey('No answer from the RAD. Try again in a moment.')}
+    busy=false;
+    if(!key)return;
+    if(last&&menu&&typeof pending[0]!=='function'){pending=null;say('This browser is connected. Close the menu on the C64, then choose your file again.');return}
+  }
+  const p=pending;pending=null;if(typeof p[0]==='function')change(p[0]);else command(...p);
+});
+const isMod=n=>/^(mod|med|mmd[0-3])\.|\.(mod|med|mmd[0-3])$/i.test(n);
+function load(f){
+  if(!f)return;
+  const x=f.name.split('.').pop().toLowerCase();
+  if(isDisk(x)&&!keepsDisk())return;
+  if(x==='prg'||x==='crt'||x==='sid'||x==='tap')command(x,f);
+  else if(isMod(f.name))command('mod',f);
+  else if(isDisk(x))command($('run').checked?'diskrun':'disk',f);
+  else say('The RAD can load PRG, SID, MOD, TAP and CRT files and disk images (D64, G64, D81, IMG, IMA, IMD). This is '+f.name+'.',true);
+}
+/* ---- file browser ---- Names are bytes of code page 850, kept as they are
+   for the RAD (raw) and translated only to show them (nice). */
+const CP='ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0';
+const nice=n=>n.replace(/[\x80-\xff]/g,c=>CP[c.charCodeAt(0)-128]);
+const raw=n=>n.replace(/[^A-Za-z0-9_.\-:/]/g,c=>'%'+c.charCodeAt(0).toString(16).padStart(2,'0'));
+let vol=-1,dir='',files=[],drives=[],turn=0;
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
+function crumbs(){
+  const w=$('where');w.textContent='';
+  const add=(t,p)=>{const b=el('button','',t);b.type='button';b.onclick=()=>openDir(p);w.append(b)};
+  add('Drives','');let p='';
+  for(const x of dir.split('/').filter(Boolean)){p+=x+'/';w.append(el('span','dim','/'));add(nice(x.replace(/:$/,'')),p)}
+}
+function draw(){
+  const l=$('list'),q=$('find').value.trim().toLowerCase();l.textContent='';
+  $('find').hidden=$('tools').hidden=!dir;
+  if(!dir){
+    for(const [n,why,at] of drives){
+      const li=el('li');
+      if(why)li.append(el('span','name',n),el('span','size',why));
+      else{const b=el('button','name',n);b.onclick=()=>openDir(at||n+':/');li.append(b)}
+      l.append(li);
+    }
+    set('say2',drives.length?'':'No drives found.');return;
+  }
+  let n=0;
+  for(const [name,sub,kb] of files){
+    const t=nice(name);
+    if(q&&!t.toLowerCase().includes(q))continue;
+    n++;
+    const li=el('li');
+    if(sub){const b=el('button','name',t);b.onclick=()=>openDir(dir+name+'/');li.append(b,el('span','size','Folder'))}
+    else{
+      const x=name.split('.').pop().toLowerCase(),disk=isDisk(x),f={name:t,path:dir+name};
+      li.append(el('span','name',t),el('span','size',kb+' KB'));
+      const go=(label,what)=>{const b=el('button','',label);b.setAttribute('aria-label',label+' '+t);b.onclick=()=>{if(!disk||keepsDisk(what==='disk2'?last2:last))command(what,f)};li.append(b)};
+      if(disk)go('Insert','disk');
+      if(disk&&last2&&last2.on)go('Insert in '+last2.no,'disk2');
+      if(disk||x==='prg'||x==='crt')go('Run',disk?'diskrun':x);
+      if(x==='sid')go('Play','sid');
+      if(isMod(name))go('Play','mod');
+      if(x==='tap'){go('Insert','tapin');go('Run','tap')}
+    }
+    const more=el('button','','⋯');more.setAttribute('aria-label','More for '+t);more.title='More';
+    more.onclick=()=>{
+      const a=el('button','','Rename'),b=el('button','','Delete'),c=el('button','','Download');c.onclick=()=>change(()=>download(name));
+      a.onclick=()=>rename(name,sub);b.onclick=()=>remove(name,sub);
+      more.replaceWith(...(sub?[a,b]:[c,a,b]));a.focus();
+    };
+    li.append(more);
+    l.append(li);
+  }
+  set('say2',n?'':q?'Nothing here matches the filter.':$('all').checked?'This folder is empty.':'No folders, programs, tunes, cartridges or disk images here.');
+}
+async function openDir(p,keep){
+  const my=++turn;set('say2','Reading the folder');
+  try{
+    let got=[],r,from=0;
+    do{
+      r=await ask('/files?p='+raw(p)+'&from='+from+($('all').checked?'&all=1':''),{},8000);
+      if(my!==turn)return;
+      if(!r.ok){if(p){await openDir('');set('say2',r.error)}return}
+      if(p)got=got.concat(r.files);else drives=r.drives;
+      from=r.more;
+    }while(from);
+    got.sort((a,b)=>b[1]-a[1]||nice(a[0]).localeCompare(nice(b[0]),undefined,{numeric:true,sensitivity:'base'}));
+    files=got;dir=p;const at=$('list').scrollTop;if(!keep)$('find').value='';crumbs();draw();$('list').scrollTop=keep?at:0;
+    if(r.broken)set('say2','The rest of this folder cannot be read.');
+  }catch(e){if(my===turn){crumbs();set('say2','No answer. The C64 may be using its serial port; open the folder again in a moment.')}}
+}
+/* A stick came or went while a folder is open: is its drive still there? */
+async function checkDrive(){
+  try{const r=await ask('/files',{},8000);drives=r.drives;
+    if(dir&&!drives.some(d=>!d[1]&&dir.startsWith(d[0]+':/')))openDir('')}catch(e){}
+}
+$('find').addEventListener('input',draw);
+const keepsDisk=(d=last)=>!d||!d.changed||confirm('The disk in the drive was changed. Without Save disk, the changes are lost. Replace it anyway?');
+
+$('file').addEventListener('change',e=>{load(e.target.files[0]);e.target.value=''});
+/* Dropped on an open folder: upload; anywhere else: load it into the C64. */
+const over=e=>dir&&$('files').contains(e.target);
+const mark=(a,b)=>{$('files').classList.toggle('over',a);$('drop').className=b?'over':''};
+addEventListener('dragover',e=>{e.preventDefault();mark(over(e),!over(e))});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)mark(false,false)});
+addEventListener('drop',e=>{
+  e.preventDefault();mark(false,false);
+  if(!over(e)){load(e.dataTransfer.files[0]);return}
+  const items=[...e.dataTransfer.items].map(x=>x.webkitGetAsEntry()).filter(Boolean);
+  if(items.length)gather(items).then(([l,d])=>change(()=>upload(l,d)),()=>say('These files cannot be read.',true));
+});
+/* ---- printed pages ---- PNG, TXT or PRN files in the folder printer. The
+   small pictures come one at a time, while nothing else is going on and only
+   when the section can be seen. */
+let sheets=[],most=12,inkdir='',ink='',inktimer=0,open=-1,seen=false,feeding=false;
+const kept=new Map(),stamp=f=>f[0]+' '+f[2]+' '+(f[3]||0);
+const pause=ms=>new Promise(f=>setTimeout(f,ms));
+function printer(p){
+  $('finish').hidden=!p[0];$('finish').disabled=!!menu;
+  if($('prints').hidden&&p[0]){$('prints').hidden=false;sheetText()}
+  const now=p.slice(2).join();
+  if(now===ink)return;
+  const first=!ink;ink=now;clearTimeout(inktimer);
+  inktimer=setTimeout(readPages,first?0:1500);        /* a page is also stored 5 s after its last byte */
+  if(!first)setTimeout(()=>{if(ink===now)readPages()},7000);
+}
+function sheetText(){set('say3',sheets.length?'':'Nothing has been printed yet.')}
+async function readPages(){
+  for(const d of ['SD:/printer/','Temp:/printer/'])try{
+    let got=[],from=0,r;
+    do{r=await ask('/files?all=1&p='+raw(d)+'&from='+from,{},8000);if(!r.ok)break;got=got.concat(r.files);from=r.more}while(from);
+    if(!r.ok)continue;
+    const num=f=>+f[0].slice(6,9);
+    inkdir=d;
+    sheets=got.filter(f=>!f[1]&&/^print-\d{3}\.(png|txt|prn)$/i.test(f[0])).sort((a,b)=>(b[3]||0)-(a[3]||0)||num(b)-num(a));
+    break;
+  }catch(e){inktimer=setTimeout(readPages,5000);return}
+  const live=new Set(sheets.map(stamp));for(const k of kept.keys())if(!live.has(k))kept.delete(k);
+  if(sheets.length)$('prints').hidden=false;
+  drawPages();
+}
+function drawPages(){
+  const l=$('pages'),had=l.contains(document.activeElement)?[...l.querySelectorAll('button')].indexOf(document.activeElement):-1;l.textContent='';
+  sheets.slice(0,most).forEach((f,i)=>{
+    const li=el('li'),b=el('button'),s=el('span','sheet',/png$/i.test(f[0])?'':/txt$/i.test(f[0])?'Text':'Printer data');
+    s.dataset.at=stamp(f);b.append(s,el('span','',f[0]));b.setAttribute('aria-label','Show '+f[0]);b.onclick=()=>showPage(i);li.append(b);l.append(li);
+    if(kept.has(stamp(f)))small(s,kept.get(stamp(f)));
+  });
+  if(had>=0){const b=l.querySelectorAll('button');if(b.length)b[Math.min(had,b.length-1)].focus()}
+  $('older').hidden=sheets.length<=most;sheetText();feed();
+}
+async function small(s,blob){
+  if(!/^image/.test(blob.type))return;
+  let e;
+  try{const m=await createImageBitmap(blob,{resizeWidth:320,resizeQuality:'high'});e=el('canvas');e.width=m.width;e.height=m.height;e.getContext('2d').drawImage(m,0,0);m.close()}
+  catch(x){e=el('span','','No picture')}
+  s.replaceChildren(e);
+}
+/* A whole file. Quiet: gives up instead of saying what is wrong. */
+async function pageFile(f,quiet){
+  const id=stamp(f);if(kept.has(id))return kept.get(id);
+  const got=[],path=inkdir+f[0];let at=0,b;
+  do{
+    b=quiet?await post('get',null,'','&path='+raw(path)+'&at='+at):await fileDo('get',path,'&at='+at);
+    if(typeof b==='string')throw Error(b);
+    got.push(b);at+=b.size;
+  }while(b.size);
+  const blob=new Blob(got,{type:/png$/i.test(f[0])?'image/png':/txt$/i.test(f[0])?'text/plain':'application/octet-stream'});
+  kept.set(id,blob);return blob;
+}
+async function feed(){
+  if(feeding||!seen||!key)return;
+  feeding=true;
+  try{
+    const r=await post('check');
+    if(r.ok)for(;;){
+      const f=sheets.slice(0,most).find(x=>/png$/i.test(x[0])&&!kept.has(stamp(x)));
+      if(!f||!seen||document.hidden)break;
+      if(busy){await pause(500);continue}
+      const blob=await pageFile(f,true),s=[...document.querySelectorAll('#pages .sheet')].find(x=>x.dataset.at===stamp(f));
+      if(s)small(s,blob);
+    }
+  }catch(e){setTimeout(feed,6000)}
+  feeding=false;
+}
+new IntersectionObserver(l=>{seen=l[l.length-1].isIntersecting;if(seen)feed()},{rootMargin:'200px'}).observe($('prints'));
+let papers='';
+/* A command that needs the code asks for it, and then goes on. */
+function showPage(i){
+  if(!sheets[i])return;
+  if(!key){pending=[async()=>{setTimeout(()=>showPage(i),0);feed();return ''}];askKey('');return}
+  open=i;const f=sheets[i];
+  $('pn').textContent=f[0];$('newer').disabled=!i;$('earlier').disabled=i+1>=sheets.length;
+  $('paper').className='';$('paper').replaceChildren(el('p','','Loading the page'));
+  if(!$('page').open)$('page').showModal();
+  const still=()=>open>=0&&sheets[open]===f;
+  (async()=>{
+    let blob;
+    try{
+      if(!kept.has(stamp(f))){const r=await post('check');if(!r.ok){closePage();key='';showPage(i);return}}
+      blob=await pageFile(f,true);
+    }catch(e){if(still())$('paper').replaceChildren(el('p','','No answer from the RAD. It is silent while the C64 uses its serial port; try again in a moment.'));return}
+    if(!still())return;
+    let e;
+    if(/^image/.test(blob.type)){if(papers)URL.revokeObjectURL(papers);papers=URL.createObjectURL(blob);e=el('img');e.alt=f[0];e.src=papers;e.onclick=()=>$('paper').classList.toggle('big')}
+    else if(/^text/.test(blob.type))e=el('pre','',await blob.text());
+    else e=el('p','','This file holds the bytes as the C64 sent them, for a real printer. Download it to use it.');
+    if(still())$('paper').replaceChildren(e);
+  })();
+}
+function closePage(){open=-1;if($('page').open)$('page').close();$('paper').replaceChildren()}
+$('pclose').addEventListener('click',closePage);
+$('page').addEventListener('close',()=>{open=-1});
+$('page').addEventListener('keydown',e=>{
+  if($('paper').className==='big'&&$('paper')===document.activeElement)return;
+  if(e.key==='ArrowLeft'&&open>0)showPage(open-1);else if(e.key==='ArrowRight'&&open+1<sheets.length)showPage(open+1);
+});
+$('newer').addEventListener('click',()=>showPage(open-1));
+$('earlier').addEventListener('click',()=>showPage(open+1));
+$('psave').addEventListener('click',async()=>{
+  const f=sheets[open],blob=f&&await pageFile(f,true).catch(()=>null);if(!blob)return;
+  const a=el('a'),u=URL.createObjectURL(blob);a.href=u;a.download=f[0];a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);
+});
+$('pdel').addEventListener('click',()=>{
+  const i=open,f=sheets[i];if(!f||busy||!confirm('Delete '+f[0]+'? This cannot be undone.'))return;
+  change(async()=>{
+    const e=await fileDo('delete',inkdir+f[0]);
+    if(e){closePage();return e}
+    await readPages();
+    if(sheets.length)showPage(Math.min(i,sheets.length-1));else closePage();
+    return {text:f[0]+' is deleted'};
+  });
+});
+$('older').addEventListener('click',()=>{const at=most;most+=12;drawPages();const b=$('pages').querySelectorAll('button')[at];if(b)b.focus()});
+$('finish').addEventListener('click',async()=>{await command('page');clearTimeout(inktimer);inktimer=setTimeout(readPages,1500)});
+document.querySelectorAll('[data-do]').forEach(b=>b.addEventListener('click',()=>command(b.dataset.do)));
+$('power').addEventListener('click',()=>command(last&&last.on?'driveoff':'driveon'));
+$('eject').addEventListener('click',()=>{if(!last||!last.changed||confirm('This disk was changed. Without Save disk, the changes are lost. Eject it anyway?'))command('eject')});
+$('modem').addEventListener('click',()=>command(modem?'modemoff':'modemon'));
+$('share').addEventListener('click',()=>command(shared?'shareoff':'shareon'));
+$('power2').addEventListener('click',()=>command(last2&&last2.on?'drive2off':'drive2on'));
+$('eject2').addEventListener('click',()=>{if(!last2||!last2.changed||confirm('This disk was changed. Without Save disk, the changes are lost. Eject it anyway?'))command('eject2')});
+document.addEventListener('visibilitychange',poll);
+poll();
+</script>
+</body>
+</html>

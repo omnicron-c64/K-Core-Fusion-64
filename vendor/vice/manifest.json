@@ -1,0 +1,191 @@
+{
+  "source": "../Swinth-intro/recording-tools/vice",
+  "upstream": "https://github.com/omnicron-c64/vicii-kawari-vice",
+  "files": [
+    {
+      "path": "6510dtvcore.c",
+      "source": "src/6510dtvcore.c",
+      "sha256": "e8a43ee65fb1ecb762583940e30978987e8d4999b7efdfd31f43c53135b79296"
+    },
+    {
+      "path": "6510core.h",
+      "source": "src/6510core.h",
+      "sha256": "94e1b49830dd9f3a68c6266a43c754f5a1b6429a496ef54e595e142d342c8f0d"
+    },
+    {
+      "path": "c64/c64cpusc.c",
+      "source": "src/c64/c64cpusc.c",
+      "sha256": "32b4ed48056bbaa223c0ac34f800bdc59472fb9994dc3bf565220e8d1a21dc31"
+    },
+    {
+      "path": "mainc64cpu.c",
+      "source": "src/mainc64cpu.c",
+      "sha256": "32b7cb27f9e043dba5336a867e9b16f6d81273bae81c2287295a5857e591f900"
+    },
+    {
+      "path": "COPYING",
+      "source": "COPYING",
+      "sha256": "b8a2f73f743dc1a51aff23f1aacbca4b868564db52496fa3c0caba755bfd1eaf"
+    },
+    {
+      "path": "viciisc/vicii-chip-model.c",
+      "source": "src/viciisc/vicii-chip-model.c",
+      "sha256": "440076efd4b0e11fc0aadd4bb8904e01917d6ec12728999c8f35001bae724894"
+    },
+    {
+      "path": "viciisc/vicii-chip-model.h",
+      "source": "src/viciisc/vicii-chip-model.h",
+      "sha256": "90bc9b61bad59389a289dc64112e6ac5aa034f7b11bc99d7e62314da5f41323e"
+    },
+    {
+      "path": "viciisc/vicii-cmdline-options.c",
+      "source": "src/viciisc/vicii-cmdline-options.c",
+      "sha256": "ac0c04d11d1a8791f69d71082edc6476adf775eff8822065c6fa81a629e3fc10"
+    },
+    {
+      "path": "viciisc/vicii-cmdline-options.h",
+      "source": "src/viciisc/vicii-cmdline-options.h",
+      "sha256": "6cb7cebbd111d3355bad5e90e193588f9d1111f9d2c307fb97a2a2bc4b942385"
+    },
+    {
+      "path": "viciisc/vicii-color.c",
+      "source": "src/viciisc/vicii-color.c",
+      "sha256": "112911e526106981d09b5906aa46753083e7d169e26947d3e6d1d016882e3b60"
+    },
+    {
+      "path": "viciisc/vicii-color.h",
+      "source": "src/viciisc/vicii-color.h",
+      "sha256": "af144e4f2631ac56a2b1df9148fd21616d1c98e73e5bc18242100d521e436e83"
+    },
+    {
+      "path": "viciisc/vicii-coproc.c",
+      "source": "src/viciisc/vicii-coproc.c",
+      "sha256": "d175cdccca9410da8ca87ddc69c32dde593778ddab56f7f0cf2e363d59a992ff"
+    },
+    {
+      "path": "viciisc/vicii-coproc.h",
+      "source": "src/viciisc/vicii-coproc.h",
+      "sha256": "939f1472651bc30d7d04912389f8b571dd946fac3d832db87e4e62c354071449"
+    },
+    {
+      "path": "viciisc/vicii-cycle.c",
+      "source": "src/viciisc/vicii-cycle.c",
+      "sha256": "661a9fd09d933a8341fa2846259c85c8161a0df4f650c003c14305a5dec138df"
+    },
+    {
+      "path": "viciisc/vicii-cycle.h",
+      "source": "src/viciisc/vicii-cycle.h",
+      "sha256": "c480b4c114a5897f77cd3141d6ebd0859211d5f5c87b535b70d8c109d3801626"
+    },
+    {
+      "path": "viciisc/vicii-draw-cycle.c",
+      "source": "src/viciisc/vicii-draw-cycle.c",
+      "sha256": "e52dc8c8eef131c064111fcb7464e36a410d706c78de9bcc0b03ac8a640b8976"
+    },
+    {
+      "path": "viciisc/vicii-draw-cycle.h",
+      "source": "src/viciisc/vicii-draw-cycle.h",
+      "sha256": "c6b468e8118b402634ca96990593e4e287b6ef06e03774ddf3f6876e672a2f69"
+    },
+    {
+      "path": "viciisc/vicii-draw.c",
+      "source": "src/viciisc/vicii-draw.c",
+      "sha256": "5f23d7664ad65ebab547a373eec5495f5ca1a59d228d3479a68dc5446810a014"
+    },
+    {
+      "path": "viciisc/vicii-draw.h",
+      "source": "src/viciisc/vicii-draw.h",
+      "sha256": "c8213fdea3f013c0bbffa79a71cac24294aac8fe1da8d8fed94201457a58226e"
+    },
+    {
+      "path": "viciisc/vicii-fetch.c",
+      "source": "src/viciisc/vicii-fetch.c",
+      "sha256": "f50b369a769c11305d15f5b8261f9ac53b24a8568a9a33c04388c9f1e227eaf3"
+    },
+    {
+      "path": "viciisc/vicii-fetch.h",
+      "source": "src/viciisc/vicii-fetch.h",
+      "sha256": "c2cd516c4f23201d9bfca9185c816e92ccd589f44f0259b4d1749844a5d5dd03"
+    },
+    {
+      "path": "viciisc/vicii-irq.c",
+      "source": "src/viciisc/vicii-irq.c",
+      "sha256": "58e49ed96d71237905a44f40282dd50a62fb8972519d419644e5ff62a3a9bd27"
+    },
+    {
+      "path": "viciisc/vicii-irq.h",
+      "source": "src/viciisc/vicii-irq.h",
+      "sha256": "7e434841bbf6a9bb6d4ca97ddec56079a7f8dbf99faae79413d541dcea3230ca"
+    },
+    {
+      "path": "viciisc/vicii-lightpen.c",
+      "source": "src/viciisc/vicii-lightpen.c",
+      "sha256": "13df6db43bddfc563a759043335952192d119c6e2aaab029267e2c0af15e2d80"
+    },
+    {
+      "path": "viciisc/vicii-lightpen.h",
+      "source": "src/viciisc/vicii-lightpen.h",
+      "sha256": "b115e34e201c331260fb40307db80fcee302956c30b60cdeb00da5ab69c6899e"
+    },
+    {
+      "path": "viciisc/vicii-mem.c",
+      "source": "src/viciisc/vicii-mem.c",
+      "sha256": "6d7b8f9c22fbd88a26297da7a590283a60cb37e7994562270cd64093e4167e49"
+    },
+    {
+      "path": "viciisc/vicii-mem.h",
+      "source": "src/viciisc/vicii-mem.h",
+      "sha256": "daeb0ee44b19c44ee856411f8f37cc13a83eed40614386ccca18360d51fa7494"
+    },
+    {
+      "path": "viciisc/vicii-phi1.c",
+      "source": "src/viciisc/vicii-phi1.c",
+      "sha256": "32ec83f836a0b6d4f41d76bc08260c7f903352ae5ae91295c5e07bc568b249ef"
+    },
+    {
+      "path": "viciisc/vicii-phi1.h",
+      "source": "src/viciisc/vicii-phi1.h",
+      "sha256": "962ab57e47d5c78da46f8c1c3051ac208297484af669c2a1d9d0c9bdefda955a"
+    },
+    {
+      "path": "viciisc/vicii-resources.c",
+      "source": "src/viciisc/vicii-resources.c",
+      "sha256": "53a342ae9759bfdf44929d16e4ee728812f6672bc8c8fce882c3de6cbfe8d1b4"
+    },
+    {
+      "path": "viciisc/vicii-resources.h",
+      "source": "src/viciisc/vicii-resources.h",
+      "sha256": "cfa0c087982f1a85ea8296645f931c5654f410a35a64e47e5c9f546803756c7d"
+    },
+    {
+      "path": "viciisc/vicii-snapshot.c",
+      "source": "src/viciisc/vicii-snapshot.c",
+      "sha256": "de023a097745605ede9fba5a25c3cf66ea9a86030671133e8092c124566f83b7"
+    },
+    {
+      "path": "viciisc/vicii-snapshot.h",
+      "source": "src/viciisc/vicii-snapshot.h",
+      "sha256": "f57e001fe3706cb700d649ed09551b231a5ec37984d39dcbb99cbf48017f6d8d"
+    },
+    {
+      "path": "viciisc/vicii-timing.c",
+      "source": "src/viciisc/vicii-timing.c",
+      "sha256": "a059fa6ddddd812202fb5456546fe65e68dc0413764b2f5b93ad848f0b9ffb71"
+    },
+    {
+      "path": "viciisc/vicii-timing.h",
+      "source": "src/viciisc/vicii-timing.h",
+      "sha256": "48164c7cf02bcc113d4b71645dcdf56c4c1c45d04ba8fa928d92490390af5bf7"
+    },
+    {
+      "path": "viciisc/vicii.c",
+      "source": "src/viciisc/vicii.c",
+      "sha256": "2e3d435fe86576f0e16271e0752119d35db1fc1ecd1f04babb2a85db5084ed00"
+    },
+    {
+      "path": "viciisc/viciitypes.h",
+      "source": "src/viciisc/viciitypes.h",
+      "sha256": "79e1d7b22c6f7b0e05d7f93e741892f0415c82806c5ccbe9f8f6fa90331ae47d"
+    }
+  ]
+}

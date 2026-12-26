@@ -1,0 +1,201 @@
+{
+  "tag": "RADv014",
+  "commit": "76cf8a137991ac69473fdba0b45e78858fe8e66d",
+  "release_url": "https://github.com/frntc/RAD/releases/tag/RADv014",
+  "release_zip_sha256": "8536b2ce20ed10230db32cfe7ed621bea073fea19379f888405b608ffbac121b",
+  "source_zip_sha256": "f80fd8c94df06fb8522238f264d01611e4f0ce6b7c05cd5d44b809629741c939",
+  "files": [
+    {
+      "path": "ARM STUB/Makefile",
+      "sha256": "ebd4860b8f2288111a11d8b2177a50a933c940faaea1a75e48bdb052e8bfc699"
+    },
+    {
+      "path": "ARM STUB/armstub8.S",
+      "sha256": "ccdd346b2f842d3a7425c18db0a4845b05aa5c0890bb3f6d09e34afe1015f048"
+    },
+    {
+      "path": "ARM STUB/rad-prefetch.S",
+      "sha256": "ae3e9d278cead6f3d8d1222498a95d3ff8206daa085cb8f5b822becea7429e23"
+    },
+    {
+      "path": "C64Side/make_all.bat",
+      "sha256": "c0dd3b9496a968961bf610e3fb5b7a3ab25ebcdc5746f6b1eeea66f14e03765f"
+    },
+    {
+      "path": "C64Side/ultimax_init.a",
+      "sha256": "86600aa295f0d59c260c785cca601bd6f8525624307bf3a4548d98f292a87353"
+    },
+    {
+      "path": "C64Side/ultimax_init.h",
+      "sha256": "041c3cafc2584be857f8f43576200d7b58bfc84ada474feb204c97152e6a6442"
+    },
+    {
+      "path": "C64Side/ultimax_memcfg.a",
+      "sha256": "260aceac5bda5d7b0bb4883d9f3c931e38f184329545d06a190e887ae2bd8f99"
+    },
+    {
+      "path": "C64Side/ultimax_memcfg.h",
+      "sha256": "295358bfa83692ef1c353529bb936f5b415f57842965d28e6adf9be3daa0ff16"
+    },
+    {
+      "path": "C64Side/ultimax_vsf.a",
+      "sha256": "30a838844be8b360479ba8276fff573bbcea94c0373d9809f368721f728fee72"
+    },
+    {
+      "path": "C64Side/ultimax_vsf.h",
+      "sha256": "b433e1af01ce647b7cd48ce8b6c034fa6d2049404d4d5acfda5ce271281faf52"
+    },
+    {
+      "path": "Circle/Rules.mk",
+      "sha256": "09b59b6cd03d33b39fc5414213db843c3417e91ef066e19e1d5e98dd96b4b451"
+    },
+    {
+      "path": "Circle/sysconfig.h",
+      "sha256": "e83da4fcef969d753a0c3a126bcde2ba8c34ee975f213aa659338fdc8d5890bb"
+    },
+    {
+      "path": "Makefile",
+      "sha256": "cbb0c12c8cccc938e49589bde5f4fe284517fc6cd41a268086cbed4ae869c187"
+    },
+    {
+      "path": "c64screen.h",
+      "sha256": "71f6f3d6cbc4cdac6dee26ae8720734fad9403e51a15e2fd7d23a56626dce6eb"
+    },
+    {
+      "path": "config.cpp",
+      "sha256": "c48f9b89bbde7bd9a9b9f1bbc51fadaaddc9bd4096a23e71e5844622c56e73ac"
+    },
+    {
+      "path": "config.h",
+      "sha256": "392892c94ef5bb75a00dc8ef36cce5c811e4403abfcb5e3122fb423200e29ba2"
+    },
+    {
+      "path": "dirscan.cpp",
+      "sha256": "fbc09314bcb9eade8ca92053ab754ce585293673b95187d9dcdf11fe13d0ad4a"
+    },
+    {
+      "path": "dirscan.h",
+      "sha256": "edb251418012050ac3387f744bbd77687834b3146f5fc5b0650574b198f6ec56"
+    },
+    {
+      "path": "font.h",
+      "sha256": "f42d369f203017609689a201e4c2796259037dadb74e35e44bd72df051e5cd8b"
+    },
+    {
+      "path": "gpio_defs.cpp",
+      "sha256": "57c8b71090890e2c282a3cb25827ac30aa9659b4e38dc085855da7884d71f7ea"
+    },
+    {
+      "path": "gpio_defs.h",
+      "sha256": "cad6d16a112bfc95dd6a0103d1d414b91cb2f633a52a1074023131b0cfd58882"
+    },
+    {
+      "path": "handle_transfer.h",
+      "sha256": "905891c257b59a3054bb2c1952f196978a73c282e62226d4425a7f896198dd6e"
+    },
+    {
+      "path": "helpers.cpp",
+      "sha256": "b003df981b116df3f350d550adc29bd5428a061d9f64c5a9c8f30e19d1a8c4db"
+    },
+    {
+      "path": "helpers.h",
+      "sha256": "84207e6fb10246b80a6590ae967ee7473bcbd994d42b1bdba115c17d3acdbb9a"
+    },
+    {
+      "path": "logo.h",
+      "sha256": "6ae7d9c6db031a9fecadc60472c00fef5106f790f1f16ab8402ff569cf710f4c"
+    },
+    {
+      "path": "lowlevel_arm64.cpp",
+      "sha256": "4dceced6a79e3ff097ca17636fdda7169855a773d44a683f8ae51b6f4068fe24"
+    },
+    {
+      "path": "lowlevel_arm64.h",
+      "sha256": "843869faa6e0218e2f41d5fe11c0b9229abac5e8bf5847c9313cc73f3e2914a1"
+    },
+    {
+      "path": "lowlevel_dma.cpp",
+      "sha256": "5a5807131310a0ec37e47190263a3a82af221cff1d828d4c23786af6dca1aeac"
+    },
+    {
+      "path": "lowlevel_dma.h",
+      "sha256": "495ee68b89bb969f49d4580cda3e85de5f56447464664bab9bdf8cf1f1ffc233"
+    },
+    {
+      "path": "mahoney_lut.h",
+      "sha256": "69c1eea34c077b1f06c77871775539a0a943cfd7c2ae401677e75b4ea5309ae8"
+    },
+    {
+      "path": "protocol.h",
+      "sha256": "71a965fee696c59aecb0f8d2f4dbdd92363bc3c21cea0acd51991299b6354fc0"
+    },
+    {
+      "path": "rad_georam.h",
+      "sha256": "371808688ee199535e6b940e5e3a5b09e84463554a9331f5bc202c4c3b872e54"
+    },
+    {
+      "path": "rad_hijack.cpp",
+      "sha256": "5bf2eadc6233ac943c7a0f710bbb58f2771df56adecae9e48aa11a150ed23538"
+    },
+    {
+      "path": "rad_hijack.h",
+      "sha256": "a251f916b86a1349df33a3b6f3c303f7d16bc05eb30465385858063cd9890f86"
+    },
+    {
+      "path": "rad_iecdevice.cpp",
+      "sha256": "b2bcebd7892dfdf10e6979ce5593c23c1be345b64a513bb6898d4429d30a98bc"
+    },
+    {
+      "path": "rad_iecdevice.h",
+      "sha256": "636dd7037952784bfadb4ab277e9d310348e3518ae1fcdbd008a10f11fee587a"
+    },
+    {
+      "path": "rad_main.cpp",
+      "sha256": "b804cd747978371d0ecc16ec334da218679499f0e9233f210fab50f91e96fb41"
+    },
+    {
+      "path": "rad_main.h",
+      "sha256": "dcbce6e732ff1630bac810c328c15924a167b032ad42324e2f1f73c1e356efe9"
+    },
+    {
+      "path": "rad_reu.cpp",
+      "sha256": "6df16328c1989dd1c2249245072effbce9d3e596379d8de46405944ff64705ff"
+    },
+    {
+      "path": "rad_reu.h",
+      "sha256": "3c45768a8bccb4435a86a023fffa6a72ab9c4d11b0b63e9e3f5dfbf16cb8feda"
+    },
+    {
+      "path": "release-boot/config.txt",
+      "sha256": "be75370c77256eb2db12b36db06c36d7a8b94109038e6dd07a85ef8e8738e336"
+    },
+    {
+      "path": "release-boot/rad-prefetch.bin",
+      "sha256": "569a8715b2659edf1c92a29507cf54e57c3707081f50c98e800d5adf36c6e54a"
+    },
+    {
+      "path": "release-boot/bootcode.bin",
+      "sha256": "b7f7faf1a1c6957e2abb79b5a5171eea7e75de60745481ab9c3890801619cef9"
+    },
+    {
+      "path": "release-boot/start.elf",
+      "sha256": "d51377206f8a1d9ea5b69591a9986c0f6299f3fd1db233616384ba434207298a"
+    },
+    {
+      "path": "release-boot/fixup.dat",
+      "sha256": "faa9ad6a7435140556e917584d8aa1aa2fb9cd254ab8fc96172b4d9492fb3fff"
+    },
+    {
+      "path": "release-boot/rad.cfg",
+      "sha256": "19bddccd1cd2e61fa711366c6ab1e4f940e6c59c270ca8f66dd255116c3eb4d6"
+    },
+    {
+      "path": "release-boot/start_cd.elf",
+      "sha256": "3b0278273b79aae208b88cc610974317341a6ff02aeb6376549d55f1315c207a"
+    },
+    {
+      "path": "release-boot/fixup_cd.dat",
+      "sha256": "98433f1c4ba60f6babe3a2e72a1b4a1d923cb02271dc11a2366d7a12a2a75cf6"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+The first release. For a C64 with a RAD board and a Raspberry Pi 3B+.
+Picture: 50 Hz for a PAL C64, 60 Hz for NTSC. Drives need your own ROM files.
+Switch on the Pi first, then the C64. F3 in the menu shows help.

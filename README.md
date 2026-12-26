@@ -15,11 +15,6 @@ joysticks and serial port stay in use. The C64 is not modified.
 [Documentation](#documentation) ·
 [Report a problem](#report-a-problem)
 
-> [!NOTE]
-> **The first release is being prepared.** The download, the source code, the license
-> file and the guides linked on this page will appear here with it. Problem reports and
-> ideas are welcome already.
-
 ## Contents
 
 - [What it does](#what-it-does)
@@ -71,6 +66,12 @@ joysticks and serial port stay in use. The C64 is not modified.
 > own supply. Plug in or remove the board only with everything switched off. Read
 > [RAD's instructions](https://github.com/frntc/RAD) before you connect anything.
 
+> [!WARNING]
+> **K-Core runs the Raspberry Pi faster than normal, with raised voltage**, as the RAD
+> software it is based on does (`force_turbo` and `over_voltage` in `config.txt`). The Pi records this
+> for good in its warranty bit, which may end the warranty on the Pi. It also makes the heatsink
+> necessary.
+
 You use this hardware and software at your own risk.
 
 ## ROMs
@@ -91,11 +92,12 @@ off. Everything else about ROMs is in [NO-ROMS.md](docs/NO-ROMS.md).
 
 **With Windows 10 or 11**
 
-1. Download the installer from [Releases](../../releases).
+1. Download `K-Core Installer.exe` from [Releases](../../releases). It is not signed, so
+   Windows may warn that it does not know it. `SHA256SUMS.txt` there has its checksum.
 2. Put the microSD card in the PC and start `K-Core Installer.exe`.
 3. Choose the card and the picture output that fits your C64 and display: 50 Hz
    for PAL, 60 Hz for NTSC.
-4. Install. Add your drive ROMs on the "ROMs" tab if you have them.
+4. Add your drive ROMs on the "ROMs" tab if you have them, then click Install.
 5. Choose "Eject card", and put the card in the Pi with everything switched off.
 6. Switch on the Pi first, then the C64.
 
@@ -163,7 +165,7 @@ it asks for.
 | Drives | [Two drives and real devices](docs/TWO-DRIVES.md) · [PC disks](docs/PC-DISKS.md) · [HD disks](docs/HD-DISKS.md) · [DolphinDOS 2](docs/DOLPHINDOS.md) · [Tapes](docs/TAPE.md) |
 | Sound | [SIDs and `.sid` files](docs/SIDS.md) · [MOD and OctaMED](docs/MOD-PLAYER.md) |
 | Network | [Settings](docs/NETWORK.md) · [FTP client](docs/FTP.md) · [FTP server](docs/FTP-SERVER.md) · [Modem](docs/MODEM.md) · [Online search](docs/SEARCH.md) · [Streams](docs/STREAMS.md) · [REST API](docs/RESTAPI.md) |
-| More | [ROMs](docs/NO-ROMS.md) · [Printers](docs/PRINTER.md) · [Clock and time zones](docs/CLOCK.md) · [Code monitor](docs/MONITOR.md) · [`.cfg` files](docs/CFG-FILES.md) |
+| More | [The first start](docs/FIRST-START.md) · [ROMs](docs/NO-ROMS.md) · [Printers](docs/PRINTER.md) · [Clock and time zones](docs/CLOCK.md) · [Code monitor](docs/MONITOR.md) · [`.cfg` files](docs/CFG-FILES.md) |
 
 ## Report a problem
 
