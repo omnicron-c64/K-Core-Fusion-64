@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        So far K-Core has been tested on one C64. Your result helps others. **Issues are public:** leave out the "Key:" line of System Information.
+        So far K-Core has been tested on one PAL and one NTSC C64. Your result helps others. **Issues are public:** leave out your network key and passwords.
   - type: input
     id: version
     attributes:
@@ -29,7 +29,7 @@ body:
     id: display
     attributes:
       label: Display
-      description: Make and model, and whether HDMI Sync works
+      description: Make and model, HDMI or composite, and whether HDMI Sync works
   - type: textarea
     id: result
     attributes:

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Issues are public. Keep your network key private.** System Information (F4) shows a line that starts with "Key:". Cover it in photos and leave it out of text. Leave out passwords too.
+        **Issues are public. Keep your network key private.** It is in the menu under F5, Network, "Show Network Key", and in `network-key.txt` on the SD card. Leave it and your passwords out of photos and text.
 
         Before you report: try 1 MHz, with the second drive off and no cartridge image. Check the lines "Power" and "CPU limit" in System Information.
   - type: input
@@ -14,7 +14,7 @@ body:
     attributes:
       label: K-Core version
       description: The first line of System Information (F4)
-      placeholder: "3.14"
+      placeholder: "3.27"
     validations:
       required: true
   - type: input
@@ -72,12 +72,12 @@ body:
     id: settings
     attributes:
       label: Settings you changed
-      placeholder: 48 MHz, HDMI Sync on
+      placeholder: 48 MHz, HDMI Sync on, TV Output HDMI 60 Hz
   - type: textarea
     id: info
     attributes:
       label: System Information and log
-      description: What looks relevant from F4, and from F5, Developer, Show Log. Without the "Key:" line.
+      description: What looks relevant from F4, and from F5, Tools, Show Log
       render: text
   - type: checkboxes
     id: checks
