@@ -21,6 +21,8 @@ in it, and each uses the ROM files that the first drive uses.
 Many fast loaders work with one drive only, on a real C64 too. Bitfire, for
 example, stops while it installs itself when a second 1541 is switched on; VICE
 does the same. If a game or demo does not load, switch the second drive off.
+A real drive counts too: switch "Join C64 IEC Bus to Internal" off (F2, Drives),
+or switch the real drive off.
 
 ## Command interface (UCI)
 

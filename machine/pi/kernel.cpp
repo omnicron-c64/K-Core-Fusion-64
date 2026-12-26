@@ -16,7 +16,7 @@
 extern int rk_read_at_phi2_end;
 extern unsigned rk_real_ba_waits;
 extern void initCycleCounter();   /* rad/lowlevel_arm64.cpp: PMU cycle counter, per core */
-#define RK_DIAG_VERSION "3.29"
+#define RK_DIAG_VERSION "3.30"
 #include <circle/koptions.h>
 #include <circle/devicenameservice.h>
 #include <circle/screen.h>

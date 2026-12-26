@@ -14,7 +14,7 @@ body:
     attributes:
       label: K-Core version
       description: The first line of System Information (F4)
-      placeholder: "3.29"
+      placeholder: "3.30"
     validations:
       required: true
   - type: input

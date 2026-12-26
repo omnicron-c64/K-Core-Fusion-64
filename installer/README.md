@@ -3,8 +3,8 @@
 One program, `K-Core Installer.exe`, with a K-Core release inside. It needs
 Windows 10 or 11 and no administrator rights.
 
-    python installer/build.py 3.29 path/to/kernel8-share-3.29.img
-    build/installer/tests.exe build/installer/K-Core-Fusion-64-3.29.zip build/installer/work
+    python installer/build.py 3.30 path/to/kernel8-share-3.30.img
+    build/installer/tests.exe build/installer/K-Core-Fusion-64-3.30.zip build/installer/work
     build/installer/window-tests.exe build/installer/ui
 
 `build.py` takes only a share image that `tools/check_share.py` calls clean. It

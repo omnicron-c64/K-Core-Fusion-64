@@ -1556,14 +1556,16 @@ void UceMenu::save_reset()
     else if (a == 2 && popup("Reset all settings to their defaults?", "No|Yes") == 1) {
         bool roms = host.jiffy();
         for (int i = 0; i < UCE_ROM_1541 + 1; i++) if (settings.rom[i][0]) roms = true;
-        uce_settings_default(&settings);
-        host.set_reu_kb(0);
-        host.set_turbo(1); host.set_turbo_mode(1); host.set_badline(false);
-        host.set_sids(settings);
+        UceSettings n = settings;
+        uce_settings_default(&n);
+        n.tv_out = settings.tv_out;          /* the output itself is in kcore-tv.txt and stays */
+        apply(n);                            /* all of it now: a real drive left on the bus upsets fast loaders */
         host.set_cia_type(0);
+        if (host.dolphin()) { char e[64]; host.set_dolphin(false, e, sizeof e); restarted = closing = true; }
         if (host.composite()) host.set_composite(false);
         apply_scheme();
         settings_dirty = true;
+        notice("Done. Network and HDMI sync change at the next power-on.");
         if (roms) { host.set_jiffy(false); restarted = closing = true; }
     }
 }
@@ -2297,6 +2299,11 @@ void UceMenu::apply(const UceSettings &n)
         host.unit = 1; if ((n.drive2 && n.drive_emulated) != host.drive_emulated()) host.set_drive_emulated(n.drive2 && n.drive_emulated);
         host.unit = was;
     }
+    if (n.bus_share != o.bus_share) host.set_bus_share(n.bus_share != 0);
+    if (n.modem != o.modem || n.modem_at != o.modem_at) host.set_modem(n.modem, n.modem_at);
+    if (n.printer != o.printer || n.printer_number != o.printer_number || n.printer_type != o.printer_type) host.set_printer(&settings);
+    if (n.columns80 != o.columns80) host.set_columns80(n.columns80 != 0);
+    if (n.usb_mouse != o.usb_mouse || n.mouse_speed != o.mouse_speed || n.keypad_joy != o.keypad_joy) host.set_usb_input(settings);
 }
 
 /* ---------------- the Ultimate's settings files ---------------- */
