@@ -37,6 +37,8 @@
 #define drive_blank_d64 drive_b_blank_d64
 #define disk_directory disk_b_directory
 #define drive_set_dirty drive_b_set_dirty
+#define drive_set_protect drive_b_set_protect
+#define drive_is_protected drive_b_is_protected
 #define drive_is_g64 drive_b_is_g64
 #define drive_enabled drive_b_enabled
 #define drive_run_until drive_b_run_until
@@ -45,6 +47,7 @@
 #define drive_threaded drive_b_threaded
 #define drive_core_loop drive_b_core_loop
 #define drive_core_stop drive_b_core_stop
+#define drive_idle_ticks drive_b_idle_ticks
 #define drive_c64_port_write drive_b_c64_port_write
 #define drive_c64_port_read drive_b_c64_port_read
 #define drive_c64_read_start drive_b_c64_read_start

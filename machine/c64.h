@@ -144,6 +144,11 @@ uint8_t c64_set_drive(bool on);
 void c64_set_drive2(bool on);
 uint8_t c64_share_bus(bool on);       /* real devices beside the internal drives */
 bool c64_bus_shared(void);
+extern unsigned c64_serial_step;
+bool c64_kawari_picture(void);
+bool c64_ba_low(void);                  /* the VIC-II wants the bus: the CPU may only write, for three cycles */
+uint8_t c64_real_pra(void);
+uint8_t c64_real_ddra(void);          /* for the real $DD02, with the value of c64_set_drive() or c64_share_bus() */
 /* The emulated printer (printer.h) on the serial bus. */
 void c64_set_printer(bool on, int number);
 bool c64_printer(void);
@@ -179,6 +184,13 @@ extern void (*c64_frame_hook)(void *ctx);
 extern void *c64_frame_hook_ctx;
 
 /* Direct RAM access for loaders/monitors (no side effects). */
+uint8_t c64_vic_reg(unsigned r);
+/* The C64's own VIC-II shows the picture too: changes go to rk_nv_push. */
+extern int rk_nv_on;
+extern void (*rk_nv_push)(uint16_t a, uint8_t v);
+unsigned c64_vic_bank(void);
+unsigned c64_raster_pos(void);         /* cycles since raster line 0 began */
+extern uint8_t mem_color_ram_vicii[1024];
 uint8_t *c64_ram(void);
 
 /* Everything that wants addresses in $D420-$DFFF, and who gets them. */

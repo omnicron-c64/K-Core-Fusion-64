@@ -65,7 +65,8 @@ class StreamTask : public CTask {
             if (y && !memcmp(map, map - 16, 16)) continue;
             Colours &c = now[colours];
             c.line = u16(y);
-            for (unsigned i = 0; i < 16; i++) c.rgb[i] = rk_pal_rgb[map[i]] & 0xffffff;
+            /* no entry: no pixel of the line has this colour */
+            for (unsigned i = 0; i < 16; i++) c.rgb[i] = (map[i] ? rk_pal_rgb[map[i]] : c64_palette_rgb[i]) & 0xffffff;
             if (!y || memcmp(c.rgb, now[colours - 1].rgb, sizeof c.rgb)) colours++;
         }
     }

@@ -95,7 +95,6 @@ static uint8_t blit_src_stride;
 static uint16_t blit_dst_ptr;
 static uint8_t blit_dst_x;
 static uint8_t blit_dst_stride;
-static uint8_t blit_state;
 static uint8_t blit_init;
 
 static uint16_t blit_src_cur;
@@ -112,7 +111,6 @@ static uint8_t blit_src_avail;
 static uint8_t blit_dst_avail;
 static uint8_t blit_out_avail;
 static uint16_t blit_pixels_written;
-static uint16_t blit_tmp_addr;
 
 static uint8_t dma_op = 0;
 
@@ -783,7 +781,6 @@ static void handle_dma(int fl, int value) {
            blit_dst_x = extraRegs[0x39] & 0x3;
            blit_dst_stride = extraRegs[0x3d];
            blit_done = 0;
-           blit_state = 0;
            blit_init = 1;
         }
    }
@@ -1738,204 +1735,17 @@ void do_dma_xfer(void) {
    }
 }
 
-void do_blit(void) {
-    if (!blit_done) {
-       switch (blit_state) {
-           case 0:
-               if (blit_init) {
-                   blit_src_cur = blit_src_ptr;
-                   blit_dst_cur = blit_dst_ptr;
-                   if (pixels_per_byte == 2) {
-                       blit_dst_align = blit_dst_x & 1;
-                       blit_src_align = blit_src_x & 1;
-                   } else {
-                       blit_dst_align = blit_dst_x & 3;
-                       blit_src_align = blit_src_x & 3;
-                   }
-                   blit_src_avail = 0;
-                   blit_dst_avail = 0;
-                   blit_out_avail = 0;
-                   blit_pixels_written = 0;
-                   blit_src_pos = 0;
-                   blit_dst_pos = 0;
-                   blit_line = 0;
-                   blit_init = 0;
-               }
-               break;
-            case 1:
-               if (blit_dst_avail == 0) {
-                   blit_tmp_addr = blit_dst_cur + blit_dst_pos;
-               }
-               break;
-            case 2:
-               break;
-            case 3:
-               if (blit_dst_avail == 0) {
-                    blit_dst_avail = pixels_per_byte;
-                    blit_d = read_vram(blit_tmp_addr);
-               }
-               if (blit_src_avail == 0) {
-                    blit_tmp_addr = blit_src_cur + blit_src_pos;
-               }
-               break;
-            case 4:
-               break;
-            case 5:
-               if (blit_src_avail == 0) {
-                   blit_src_avail = pixels_per_byte;
-                   blit_s = read_vram(blit_tmp_addr);
-                   blit_src_pos = blit_src_pos + 1;
-               }
-               // Handle dst misalignment
-               if (blit_dst_align != 0) {
-                  // If we
-                  if (pixels_per_byte == 2) {
-                      blit_o = (blit_d >> 4) & 0xf;
-                      blit_d = (blit_d & 0xf) << 4;
-                      blit_out_avail = 1;
-                      blit_dst_avail = 1;
-                  } else {
-                      // This case is a litte more...
-                      if (blit_dst_align == 1) {
-                          blit_o = (blit_d >> 6) & 0b11;
-                          blit_d = (blit_d & 0b111111) << 2;
-                      } else if (blit_dst_align == 2) {
-                          blit_o = (blit_d >> 4) & 0b1111;
-                          blit_d = (blit_d & 0b1111) << 4;
-                      } else if (blit_dst_align == 3) {
-                          blit_o = (blit_d >> 2) & 0b111111;
-                          blit_d = (blit_d & 0b11) << 6;
-                      }
-                      blit_out_avail = blit_dst_align;
-                      blit_dst_avail = 4 - blit_dst_align;
-                  }
-                  blit_dst_align = 0;
-               }
+#include "rk-blit.h"
 
-               if (blit_src_align != 0) {
-                  // If we
-                  if (pixels_per_byte == 2) {
-                      blit_s = (blit_s & 0xf) << 4;
-                      blit_src_avail = blit_src_avail - 1;
-                  } else {
-                      // NOTE: Had a blitter bug in < 1.16
-                      if (blit_src_align == 1) {
-                         blit_s = (blit_s & 0b111111) << 2;
-                      } else if (blit_src_align == 2) { // was dst in < 1.16
-                         blit_s = (blit_s & 0b1111) << 4;
-                      } else if (blit_src_align == 3) { // was dst in < 1.16
-                         blit_s = (blit_s & 0b11) << 6;
-                      }
-                      blit_src_avail = 4 - blit_src_align;
-                  }
-                  blit_src_align = 0;
-               }
-               break;
-           case 6:
-               if (blit_pixels_written < blit_width) {
-                  if (pixels_per_byte == 2) {
-                     if ((blit_flags & 8) && (blit_s & 0b11110000) == (blit_flags & 0b11110000)) {
-                        blit_o = ((blit_o & 0b1111) << 4) | ((blit_d & 0b11110000) >> 4);
-                     } else {
-                        switch (blit_flags & 0b111) {
-                           case 0:
-                               blit_o = ((blit_o & 0b1111) << 4) | ((blit_s & 0b11110000) >> 4);
-                               break;
-                           case 1:
-                               blit_o = ((blit_o & 0b1111) << 4) | (((blit_s & 0b11110000) >> 4) | ((blit_d & 0b11110000) >> 4));
-                               break;
-                           case 2:
-                               blit_o = ((blit_o & 0b1111) << 4) | (((blit_s & 0b11110000) >> 4) & ((blit_d & 0b11110000) >> 4));
-                               break;
-                           case 3:
-                               blit_o = ((blit_o & 0b1111) << 4) | (((blit_s & 0b11110000) >> 4) ^ ((blit_d & 0b11110000) >> 4));
-                               break;
-                           default:
-                               break;
-                        }
-                     }
-                     blit_d = (blit_d & 0b1111) << 4;
-                     blit_s = (blit_s & 0b1111) << 4;
-                  } else {
-                     if ((blit_flags & 8) && ( ((blit_s & 0b11000000) >>6) == ((blit_flags & 0b110000) >> 4))) {
-                         blit_o = ((blit_o & 0b111111) << 2) | ((blit_d & 0b11000000) >> 6); // transp
-                     } else {
-                        switch (blit_flags & 0b111) {
-                           case 0:
-                               blit_o = ((blit_o & 0b111111) << 2) | ((blit_s & 0b11000000) >> 6);
-                               break;
-                           case 1:
-                               blit_o = ((blit_o & 0b111111) << 2) | (((blit_s & 0b11000000) >> 6) | ((blit_d & 0b11000000) >> 6));
-                               break;
-                           case 2:
-                               blit_o = ((blit_o & 0b111111) << 2) | (((blit_s & 0b11000000) >> 6) & ((blit_d & 0b11000000) >> 6));
-                               break;
-                           case 3:
-                               blit_o = ((blit_o & 0b111111) << 2) | (((blit_s & 0b11000000) >> 6) ^ ((blit_d & 0b11000000) >> 6));
-                               break;
-                           default:
-                               break;
-                        }
-                     }
-                     blit_d = (blit_d & 0b111111) << 2;
-                     blit_s = (blit_s & 0b111111) << 2;
-                  }
-                  blit_src_avail = blit_src_avail - 1;
-                  blit_pixels_written = blit_pixels_written + 1;
-               } else {
-                  if (pixels_per_byte == 2) {
-                     blit_o = ((blit_o & 0b1111) << 4) | ((blit_d & 0b11110000) >> 4);
-                     // Next line was missing in < 1.16 but did not matter
-                     // since there are only two pixels
-                     blit_d = (blit_d & 0b1111) << 4;
-                  } else {
-                     blit_o = ((blit_o & 0b111111) << 2) | ((blit_d & 0b11000000) >> 6);
-                     // Next line was missing in < 1.16 and caused right edge
-                     // to be destroyed sometimes
-                     blit_d = (blit_d & 0b111111) << 2;
-                  }
-               }
-               blit_dst_avail = blit_dst_avail - 1;
-               blit_out_avail = blit_out_avail + 1;
-               break;
-            case 7:
-               if (blit_out_avail == pixels_per_byte) {
-                   write_vram(blit_dst_cur + blit_dst_pos, blit_o);
-                   blit_out_avail = 0;
-                   blit_dst_pos = blit_dst_pos + 1;
-                   if (blit_pixels_written >= blit_width) {
-                       blit_pixels_written = 0;
-                       blit_dst_pos = 0;
-                       blit_dst_cur = blit_dst_cur + blit_dst_stride;
-                       blit_line = blit_line + 1;
-                       if (pixels_per_byte == 2) {
-                          blit_dst_align = blit_dst_x & 0b1;
-                       } else {
-                          blit_dst_align = blit_dst_x & 0b11;
-                       }
-                       blit_src_pos = 0;
-                       blit_src_cur = blit_src_cur + blit_src_stride;
-                       if (pixels_per_byte == 2) {
-                          blit_src_align = blit_src_x & 0b1;
-                       } else {
-                          blit_src_align = blit_src_x & 0b11;
-                       }
-                       blit_src_avail = 0;
-
-                       if (blit_line == blit_height) {
-                          blit_done = 1;
-                          extraRegs[0x3d] = 0; // signal done
-                          vicii_irq_dma_set();
-                       }
-                   }
-               }
-               break;
-            default:
-               break;
-       }
-       blit_state = blit_state + 1;
-       blit_state = blit_state & 0x7;
-    }
+/* RAD Kawari: half a cycle of the blitter, a copy (4 bytes) or a fill. */
+void do_engines(int fills) {
+   int i;
+   do_blit();
+   if (dma_op == 1 || dma_op == 2) {
+      for (i = 0; i < 4; i++) do_copy();
+   } else if (dma_op == 4) {
+      for (i = 0; i < fills; i++) do_fill();
+   }
 }
 
 void handle_color_change(uint8_t reg, uint8_t value) {

@@ -148,9 +148,12 @@ it asks for.
   [tell us](../../issues/new/choose) how it runs on yours, also when all is well.
 - The first NTSC video chip (6567R56A) and PAL-N are not supported, and neither is the
   C128's own mode.
-- The C64's own video output stays blank: the picture comes from the Pi.
+- The picture comes from the Pi. "C64 Video Port" (F2, Video, off by default) shows it on the C64's
+  own video output too; this is experimental, and demanding demos look wrong there.
+  Not yet tried on an NTSC C64.
 - The real SID is heard from the C64 only. HDMI plays an emulated copy of it.
-- Only some copy-protected disks work. No 1571, D71 or G71.
+- Many copy-protected disks work as G64 images, but not all:
+  see [PROTECTED-DISKS.md](docs/PROTECTED-DISKS.md). No 1571, D71 or G71.
 - Tape images load at the speed of a real tape and cannot be saved to. They need a
   KERNAL with tape routines, which JiffyDOS and DolphinDOS do not have. A real
   datasette does not work.
@@ -163,7 +166,7 @@ it asks for.
 | | |
 |---|---|
 | Picture | [PAL, NTSC and TV output](docs/VIDEO.md) · [80-column BASIC](docs/80COLUMNS.md) |
-| Drives | [Two drives and real devices](docs/TWO-DRIVES.md) · [PC disks](docs/PC-DISKS.md) · [HD disks](docs/HD-DISKS.md) · [DolphinDOS 2](docs/DOLPHINDOS.md) · [Tapes](docs/TAPE.md) |
+| Drives | [Two drives and real devices](docs/TWO-DRIVES.md) · [PC disks](docs/PC-DISKS.md) · [HD disks](docs/HD-DISKS.md) · [Copy-protected disks](docs/PROTECTED-DISKS.md) · [DolphinDOS 2](docs/DOLPHINDOS.md) · [Tapes](docs/TAPE.md) |
 | Sound | [SIDs and `.sid` files](docs/SIDS.md) · [MOD and OctaMED](docs/MOD-PLAYER.md) |
 | Network | [Settings](docs/NETWORK.md) · [FTP client](docs/FTP.md) · [FTP server](docs/FTP-SERVER.md) · [Modem](docs/MODEM.md) · [Online search](docs/SEARCH.md) · [Streams](docs/STREAMS.md) · [REST API](docs/RESTAPI.md) |
 | More | [The first start](docs/FIRST-START.md) · [ROMs](docs/NO-ROMS.md) · [Printers](docs/PRINTER.md) · [Clock and time zones](docs/CLOCK.md) · [Code monitor](docs/MONITOR.md) · [`.cfg` files](docs/CFG-FILES.md) |

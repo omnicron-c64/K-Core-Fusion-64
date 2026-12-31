@@ -71,6 +71,7 @@ void uce_settings_default(UceSettings *s)
 {
     s->scheme = 1;              /* UCE default: "Ultimate Black" */
     s->composite = 0;
+    s->c64_video = 0;
     s->hdmi_sync = 0;                    /* not every display takes 50.12 or 59.83 Hz */
     s->video_std = 0; s->tv_out = 0; s->status_text = 1;
     s->reu_kb = 0;
@@ -116,7 +117,7 @@ unsigned uce_settings_write(const UceSettings *s, char *out, unsigned max)
     out[0] = 0;
     scat(out, "# K-Core Fusion 64 settings\n", max);
     const struct { const char *k; int v; } iv[] = {
-        { "scheme", s->scheme }, { "composite", s->composite }, { "hdmi_sync", s->hdmi_sync }, { "video_std", s->video_std }, { "tv_out", s->tv_out }, { "status_text", s->status_text }, { "reu_kb", s->reu_kb }, { "turbo", s->turbo }, { "turbo_mode", s->turbo_mode }, { "badline", s->badline }, { "hdmi_audio", s->hdmi_audio }, { "sid1_hdmi", s->sid1_hdmi }, { "sid_model", s->sid_model }, { "sampler", s->sampler }, { "drive_sound", s->drive_sound }, { "sid2", s->sid2 }, { "sid2_addr", s->sid2_addr }, { "sid_split", s->sid_split }, { "sid_mirror", s->sid_mirror }, { "sid2_model", s->sid2_model },
+        { "scheme", s->scheme }, { "composite", s->composite }, { "hdmi_sync", s->hdmi_sync }, { "c64_video", s->c64_video }, { "video_std", s->video_std }, { "tv_out", s->tv_out }, { "status_text", s->status_text }, { "reu_kb", s->reu_kb }, { "turbo", s->turbo }, { "turbo_mode", s->turbo_mode }, { "badline", s->badline }, { "hdmi_audio", s->hdmi_audio }, { "sid1_hdmi", s->sid1_hdmi }, { "sid_model", s->sid_model }, { "sampler", s->sampler }, { "drive_sound", s->drive_sound }, { "sid2", s->sid2 }, { "sid2_addr", s->sid2_addr }, { "sid_split", s->sid_split }, { "sid_mirror", s->sid_mirror }, { "sid2_model", s->sid2_model },
         { "sid1_level", s->sid_vol[0] }, { "sid2_level", s->sid_vol[1] }, { "sid1_pan", s->sid_pan[0] }, { "sid2_pan", s->sid_pan[1] }, { "cia_type", s->cia_type }, { "uci", s->uci }, { "usb_mouse", s->usb_mouse }, { "mouse_speed", s->mouse_speed }, { "keypad_joy", s->keypad_joy }, { "reu_offset_kb", s->reu_offset },
         { "jiffy", s->jiffy }, { "drive_emulated", s->drive_emulated }, { "drive_number", s->drive_number }, { "drive2", s->drive2 }, { "drive2_number", s->drive2_number }, { "bus_share", s->bus_share }, { "dolphin", s->dolphin }, { "columns80", s->columns80 }, { "modem", s->modem }, { "modem_at", s->modem_at }, { "start_home", s->start_home }, { "net_fixed", s->net_fixed }, { "net_time", s->net_time }, { "time_summer", s->time_summer }, { "time_ti", s->time_ti },
         { "printer", s->printer }, { "printer_number", s->printer_number }, { "printer_type", s->printer_type }, { "printer_output", s->printer_output }, { "printer_lf", s->printer_lf }, { "rest", s->rest }, { "ftp_server", s->ftpd },
@@ -148,6 +149,7 @@ void uce_settings_parse(UceSettings *s, const char *t, unsigned len)
         unsigned num = 0; for (const char *p = v; *p >= '0' && *p <= '9'; p++) num = num * 10 + unsigned(*p - '0');
         if (!icmp(line, "scheme") && num <= 5) s->scheme = int(num);
         else if (!icmp(line, "composite")) s->composite = num ? 1 : 0;
+        else if (!icmp(line, "c64_video")) s->c64_video = num ? 1 : 0;
         else if (!icmp(line, "hdmi_sync")) s->hdmi_sync = num ? 1 : 0;
         else if (!icmp(line, "status_text")) s->status_text = num ? 1 : 0;
         else if (!icmp(line, "tv_out") && num <= 5) s->tv_out = int(num);
@@ -1372,15 +1374,16 @@ void UceMenu::turn_drive(int unit, bool on)
 void UceMenu::drive_tasks(int unit)
 {
     if (!host.drive_available()) { notice(no_drive_rom); return; }
-    enum { ONOFF, BLANK, SAVE, UNMOUNT, RESET };
+    enum { ONOFF, BLANK, SAVE, PROTECT, UNMOUNT, RESET };
     host.unit = unit;
     const bool on = host.drive_emulated();
-    const char *items[5]; uint8_t id[5]; int n = 0;
+    const char *items[6]; uint8_t id[6]; int n = 0;
     char dn[40]; host.disk_name(dn, sizeof dn);
     items[n] = !on ? "Turn On" : unit ? "Turn Off" : "Turn Off (Use Real Drives)"; id[n++] = ONOFF;
     items[n] = "New Blank Disk"; id[n++] = BLANK;
     if (on && dn[0]) {
         items[n] = "Save Disk"; id[n++] = SAVE;
+        items[n] = host.disk_protected() ? "Allow Writing" : "Write-Protect Disk"; id[n++] = PROTECT;
         items[n] = "Unmount Disk"; id[n++] = UNMOUNT;
     }
     if (on) { items[n] = "Reset Drive"; id[n++] = RESET; }
@@ -1391,6 +1394,7 @@ void UceMenu::drive_tasks(int unit)
         break;
     case BLANK: blank_disk(); break;
     case SAVE: save_disk(); break;
+    case PROTECT: host.protect_disk(!host.disk_protected()); break;
     case UNMOUNT: if (drop_changes()) host.unmount_disk(); break;
     case RESET: host.drive_reset(); break;
     }
@@ -1747,7 +1751,7 @@ enum {
     IT_TURBO, IT_BADLINE, IT_DOLPHIN, IT_DRIVE_NO, IT_DRIVE2_NO, IT_SHARE, IT_NET_FROM, IT_NET_NAME,
     IT_MODEM, IT_MODEM_AT, IT_REST, IT_REST_PW, IT_FTPD, IT_MODEL, IT_CLICKS, IT_TIME, IT_ZONE,
     IT_SUMMER, IT_TI, IT_SERVER, IT_CLOCK, IT_SID2, IT_SIDS, IT_MOUSE, IT_MOUSE_SPEED,
-    IT_DRIVE, IT_DRIVE2, IT_PAD, IT_PALETTE, IT_SYNC, IT_COLUMNS, IT_STATUS, IT_TV, IT_STD, IT_AUDIO,
+    IT_DRIVE, IT_DRIVE2, IT_PAD, IT_PALETTE, IT_SYNC, IT_C64VIDEO, IT_COLUMNS, IT_STATUS, IT_TV, IT_STD, IT_AUDIO,
     IT_SID1, IT_SAMPLER, IT_PRN, IT_NET = IT_PRN + 5, IT_ROM = IT_NET + 4
 };
 
@@ -1804,7 +1808,8 @@ void UceMenu::config_page(int page)
             if (icmp(settings.video_std ? name[settings.video_std] : host.video_c64(), is)) scat(std_now, " (after a restart)", sizeof std_now);
             it[n++] = { IT_STD, "Video Standard", std_now };
             it[n++] = { IT_PALETTE, "Palette", pal_names[host.composite() ? 1 : 0] };
-            if (!host.composite_out()) it[n++] = { IT_SYNC, "HDMI Sync to C64", en_dis[settings.hdmi_sync] };
+            if (!host.composite_out()) it[n++] = { IT_SYNC, "HDMI Sync to C64", settings.c64_video && settings.hdmi_sync ? "Waits (C64 Video Port)" : en_dis[settings.hdmi_sync] };
+            it[n++] = { IT_C64VIDEO, "C64 Video Port (Experimental)", en_dis[settings.c64_video] };
             it[n++] = { IT_COLUMNS, "BASIC Columns", !settings.columns80 ? "40" : host.columns80() < 0 ? "40 (KERNAL not known)" : "80 (Kawari)" };
             if (!host.composite_out()) it[n++] = { IT_STATUS, "Status Line", en_dis[settings.status_text] };
             break;
@@ -2172,6 +2177,10 @@ void UceMenu::config_page(int page)
                 r = pick("HDMI Sync to C64", en_dis, 2, settings.hdmi_sync);
                 if (r >= 0) { settings.hdmi_sync = r; host.set_hdmi_sync(r == 1); settings_dirty = true; }
                 break;
+            case IT_C64VIDEO:
+                r = pick("C64 Video Port (Experimental)", en_dis, 2, settings.c64_video);
+                if (r >= 0) { settings.c64_video = r; host.set_c64_video(r == 1); settings_dirty = true; }
+                break;
             case IT_COLUMNS: {
                 static const char *const cols[] = { "40", "80 (Kawari)" };
                 r = pick("BASIC Columns", cols, 2, settings.columns80);
@@ -2369,7 +2378,7 @@ void UceMenu::file_context()
     char err[64] = "";
     const char *items[13]; int n = 0; char mount2[20];
     unsigned songs = 0, song = 0;
-    enum { A_REU, A_REUSET, A_CFG, A_SID, A_SONG, A_MOD, A_TAPERUN, A_TAPEIN, A_ROM_KERNAL, A_ROM_BASIC, A_ROM_CHAR, A_ROM_1541, A_ROM_1581, A_RUN, A_LOAD, A_RUNDISK, A_MOUNT, A_MOUNT2, A_DIR, A_CRT, A_VIEW, A_HEX, A_RENAME, A_DELETE, A_COPY };
+    enum { A_REU, A_REUSET, A_CFG, A_SID, A_SONG, A_MOD, A_TAPERUN, A_TAPEIN, A_ROM_KERNAL, A_ROM_BASIC, A_ROM_CHAR, A_ROM_1541, A_ROM_1581, A_RUN, A_LOAD, A_RUNDISK, A_RUNWP, A_MOUNT, A_MOUNT2, A_DIR, A_CRT, A_VIEW, A_HEX, A_RENAME, A_DELETE, A_COPY };
     int act[13];
     if (is_ext(e.name, "prg")) { items[n] = "Run"; act[n++] = A_RUN; items[n] = "Load"; act[n++] = A_LOAD; }
     if (is_ext(e.name, "cfg")) { items[n] = "Load Settings"; act[n++] = A_CFG; }
@@ -2386,6 +2395,7 @@ void UceMenu::file_context()
         items[n] = "Run Disk"; act[n++] = A_RUNDISK; items[n] = "Mount Disk"; act[n++] = A_MOUNT;
         mount2[0] = 0; scat(mount2, "Mount on Drive ", sizeof mount2); scat(mount2, drive_nums[settings.drive2_number - 8], sizeof mount2);
         items[n] = mount2; act[n++] = A_MOUNT2;
+        items[n] = "Run Write-Protected"; act[n++] = A_RUNWP;
         items[n] = "Directory"; act[n++] = A_DIR;
     }
     if (is_ext(e.name, "reu")) { items[n] = "Load into REU"; act[n++] = A_REU; if (!ftp) { items[n] = "Set as REU Image"; act[n++] = A_REUSET; } }
@@ -2452,9 +2462,10 @@ void UceMenu::file_context()
         rc = host.run_prg(full, act[a] == A_RUN, err, sizeof err);
         if (!rc) { restarted = closing = true; return; }
         break;
-    case A_RUNDISK:
+    case A_RUNDISK: case A_RUNWP:
         if (!drop_changes()) break;
         rc = host.mount_disk(full, true, err, sizeof err);
+        if (!rc && act[a] == A_RUNWP) host.protect_disk(true);
         if (!rc) { restarted = closing = true; return; }
         break;
     case A_MOUNT: case A_MOUNT2:

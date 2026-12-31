@@ -56,7 +56,7 @@ read, never the RAD's own files, nor `Flash/config/ftp.json` with its passwords.
 - **Disks.** What a program writes to a disk that was mounted with
   `mode=readwrite` (as without a mode) goes to the image file when the drive's
   motor stops, and at the latest when the disk is removed. With `readonly` the
-  drive still accepts writes, but they are dropped, as with `unlinked`. A disk
+  disk is write-protected; with `unlinked` writes are accepted but dropped. A disk
   from the menu or the web page that has unsaved changes is not replaced: the
   answer is 403, save it in the menu first.
 - Uploaded disks are kept in `/Temp/upload` until the power goes off.

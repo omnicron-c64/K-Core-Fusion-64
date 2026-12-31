@@ -50,3 +50,35 @@ this when the power comes on, so switch the power off and on.
 The cable must have the picture on the sleeve and ground on the ring next to
 it (tip left, ring 1 right, ring 2 ground, sleeve picture). Camcorder cables
 often have them the other way round. No S-Video or RGB.
+
+## The C64's own video port
+
+"C64 Video Port (Experimental)" (F2, Video, off by default; `c64_video` in the
+settings file)
+shows the picture on the C64's own VIC-II as well, together with HDMI or
+composite. Everything the program writes to the VIC-II, the colour RAM and the
+RAM goes to the real chips too, in the cycle in which the program wrote it.
+Good enough for normal programs and games; demos that change registers all
+the time are shown with faults (see below). HDMI and composite are not
+affected by any of this.
+
+- Pictures that only a Kawari can make (its high-resolution modes, 80 columns)
+  are black there. The registers of a program go on being followed, so the
+  normal picture is back at once.
+- During transfers on the real serial port it is dark: the VIC-II would hold
+  up the bus. This includes internal drives while "Join C64 IEC Bus to
+  Internal" is on. With that setting off, loads from internal drives do not
+  touch the picture.
+- "HDMI Sync to C64" waits while it is on: here the emulation follows the
+  VIC-II's beam.
+- An NTSC picture on a PAL C64, or the other way round, is not shown.
+- Above about 9000 writes a picture (turbo, 48 MHz and more) the picture falls
+  behind; it is put right as soon as there is time.
+- Some writes come a cycle late, when other work in the Pi holds up the pins:
+  up to 1 in 300 or so in VICE's VIC-II tests, 1 in 50 in Codeboys & Endians
+  (3.34), whose sprites and raster effects then look wrong. Rarely an address
+  comes so late that some bytes of the C64's RAM are damaged; they are put
+  right within about 20 seconds.
+- Graphics in the RAM under $D000-$DFFF are not shown.
+- Not yet tried: an NTSC C64, composite output and the Kawari's own video
+  standards together with it.

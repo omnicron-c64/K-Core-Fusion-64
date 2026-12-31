@@ -64,6 +64,10 @@ void drive_blank_d64(uint8_t *out, const char *name, const char *id);
    0, or -1 and why. */
 int disk_directory(const uint8_t *img, unsigned bytes, char *text, unsigned max, char *err, unsigned err_len);
 void drive_set_dirty(void);
+/* The disk's write protection, until another disk is inserted. Some copy
+   protections want it, as on the original disks (Bounty Bob Strikes Back). */
+void drive_set_protect(bool on);
+bool drive_is_protected(void);
 bool drive_is_g64(void);                /* inserted as a .g64 */
 
 /* Emulated drive in use (else the real serial bus is used). */
@@ -159,6 +163,7 @@ typedef struct {
        RAM only for writes, and the drive's processor. */
     int (*peek)(uint16_t); bool (*poke)(uint16_t, uint8_t);
     void *cpu;                              /* its rk_cpu */
+    void (*set_protect)(bool); bool (*is_protected)(void);
 } drive_ops;
 #define DRIVES 2
 extern const drive_ops *const drive_unit[DRIVES];

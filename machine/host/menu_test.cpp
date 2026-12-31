@@ -280,6 +280,9 @@ public:
         if (!over && getenv("EXISTS")) { snprintf(err, n, "exists"); return -1; }
         return 0;
     }
+    bool prot = false;
+    void protect_disk(bool on) override { printf("ACTION protect %d on %d\n", on, unit); prot = on; }
+    bool disk_protected() override { return prot; }
     void unmount_disk() override { printf("ACTION unmount %d\n", unit); }
     void drive_reset() override { printf("ACTION drive reset %d\n", unit); }
     bool drive_1581() override { return is81; } bool is81 = false;
@@ -322,6 +325,7 @@ public:
     bool composite_out() override { return false; }
     bool set_tv_out(int kind, char *, unsigned) override { printf("ACTION tv out %d\n", kind); return true; }
     const char *video_now() override { return c64_ntsc ? "NTSC" : "PAL"; }
+    void set_c64_video(bool on) override { printf("ACTION c64 video %d\n", on); }
     void set_hdmi_sync(bool on) override { printf("ACTION hdmi sync %d\n", on); }
     const char *network_key() override { return "0123456789abcdef0123456789abcdef"; }
     bool info_line(unsigned n, char *o, unsigned m) override {

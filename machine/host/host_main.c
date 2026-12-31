@@ -416,6 +416,7 @@ int main(int argc, char **argv)
             if (f) fclose(f);
             char err[64];
             if (drive_insert(img, (unsigned)n, err, sizeof err)) { fprintf(stderr, "disk: %s\n", err); return 1; }
+            if (getenv("WP")) drive_set_protect(true);
         }
         if (disk2) {
             const drive_ops *b = drive_unit[1];

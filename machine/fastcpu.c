@@ -68,7 +68,7 @@ static void fm_pages(fm_set *const fm)
     if (reu_kb) fm_w[0xff] = NULL;              /* $FF00 starts a transfer */
 }
 
-static void fm_select(void)
+static __attribute__((noinline, cold)) void fm_select(void)     /* rare: keep it out of fast_run()'s way */
 {
     const unsigned key = fm_now();
     if ((key ^ fm_key) >> 3 || fm_lo != cart_roml_ptr || fm_hi != rk_cart_romh_ptr)
@@ -403,7 +403,10 @@ static __attribute__((noinline)) unsigned fast_pixels2(const fm_set *const fm)
 #endif
 #define F_ST(cyc, r) do { mem_ram[ea] = (uint8_t)(lastw = (r)); F_NEXT(2, cyc); } while (0)
 #define F_IMP(DO) { DO; F_NEXT(1, 2); }
-#define F_MASK if (F_RARE(irq_line || irqpend)) F_SLOW
+/* An interrupt waits and this instruction may let it in or keep it out. Not
+   when interrupts stay off all along, as in a program that runs under SEI
+   while the KERNAL's timer interrupt waits: PLP was slow there each time. */
+#define F_MASK(after) if (F_RARE((irq_line || irqpend) && !(fs.p & (after) & 4))) F_SLOW
 
 /* Before an instruction, with cpu.irq up to date: may fast_run() start? */
 static inline bool fast_ok(void)
@@ -552,19 +555,19 @@ tick:
     o_b8: F_IMP({ vf = 0; })
     o_d8: F_IMP({ fs.p &= ~8u; })
     o_f8: F_IMP({ fs.p |= 8; })
-    /* the interrupt mask: only while nothing waits for it */
-    o_58: F_MASK; F_IMP({ fs.p &= ~4u; })
-    o_78: F_MASK; F_IMP({ fs.p |= 4; })
+    /* the interrupt mask: only while nothing waits for it, see F_MASK */
+    o_58: F_MASK(0); F_IMP({ fs.p &= ~4u; })
+    o_78: F_MASK(4); F_IMP({ fs.p |= 4; })
     o_28: {
-        F_MASK;
+        const unsigned v = mem_ram[0x100 | (uint8_t)(sp + 1)];
+        F_MASK(v);
         sp = (uint8_t)(sp + 1);
-        const unsigned v = mem_ram[0x100 | sp];
         fs.p = v & ~(0x41u | 0x92u); c = v & 1; vf = v & 0x40; F_NZ2(v, v & 2);
         F_NEXT(1, 4);
     }
     o_40: {
-        F_MASK;
         const unsigned v = mem_ram[0x100 | (uint8_t)(sp + 1)];
+        F_MASK(v);
         const uint32_t to = mem_ram[0x100 | (uint8_t)(sp + 2)] | (uint32_t)mem_ram[0x100 | (uint8_t)(sp + 3)] << 8;
         sp = (uint8_t)(sp + 3);
         fs.p = v & ~(0x41u | 0x92u); c = v & 1; vf = v & 0x40; F_NZ2(v, v & 2);
@@ -635,7 +638,7 @@ static uint32_t ft_rand(void) { ft_seed ^= ft_seed << 13; ft_seed ^= ft_seed >> 
 int c64_fasttest(unsigned seed, unsigned rounds)
 {
     static uint8_t before[65536], after[65536];
-    static unsigned done[256], left_out[256];
+    static unsigned done[256], left_out[256], waited[256];
     unsigned wrong = 0;
     ft_seed = seed * 2654435761u | 1;
     for (unsigned i = 0; i < 65536; i++) mem_ram[i] = (uint8_t)(ft_rand() >> 11);
@@ -647,6 +650,8 @@ int c64_fasttest(unsigned seed, unsigned rounds)
         rk_cpu_set_status(&cpu, (uint8_t)((ft_rand() >> 5) & ((r & 7) ? 0xf7 : 0xff)));
         cpu.reset_pending = cpu.jammed = cpu.nmi_pending = cpu.irq = false; cpu.last_opcode = 0x123;
         irq_line = irqpend = false; reu_pending = 0;
+        const bool waits = (r & 0x300) == 0x300 && (cpu.p & 4);     /* an interrupt waits, but they are off */
+        irq_line = waits;
         /* a fresh instruction, some pointers near the page ends */
         mem_ram[cpu.pc] = (uint8_t)r; mem_ram[(uint16_t)(cpu.pc + 1)] = (uint8_t)(ft_rand() >> 9); mem_ram[(uint16_t)(cpu.pc + 2)] = (uint8_t)(ft_rand() >> 9);
         memcpy(before, mem_ram, 65536);
@@ -661,7 +666,7 @@ int c64_fasttest(unsigned seed, unsigned rounds)
             memcpy(mem_ram, before, 65536);
             continue;
         }
-        done[op]++;
+        done[op]++; if (waits) waited[op]++;
         const rk_cpu fast = cpu;
         const unsigned took = turbo_frac;
         memcpy(after, mem_ram, 65536);
@@ -670,6 +675,7 @@ int c64_fasttest(unsigned seed, unsigned rounds)
         const CLOCK clk = maincpu_clk;              /* a timer read ends the machine cycle */
         rk_cpu_step(&cpu);
         if (cpu.pc != fast.pc || cpu.a != fast.a || cpu.x != fast.x || cpu.y != fast.y || cpu.sp != fast.sp
+            || (waits && (OPINFO_DISABLES_IRQ(cpu.last_opcode) || OPINFO_ENABLES_IRQ(cpu.last_opcode)))
             || rk_cpu_status(&cpu) != rk_cpu_status(&fast) || took != turbo_frac || clk - clk0 != maincpu_clk - clk || memcmp(after, mem_ram, 65536)) {
             if (wrong++ < 10)
                 printf("WRONG: %02x at %04x port %u: exact pc %04x a %02x x %02x y %02x sp %02x p %02x cyc %u, fast %04x %02x %02x %02x %02x %02x %u, memory %s\n", op, start.pc, port_data,
@@ -680,6 +686,7 @@ int c64_fasttest(unsigned seed, unsigned rounds)
     unsigned known = 0, total = 0;
     for (unsigned i = 0; i < 256; i++) { known += done[i] != 0; total += done[i]; }
     printf("seed %u: %u opcodes done fast, %u of %u instructions compared, %u WRONG\n", seed, known, total, rounds, wrong);
+    printf("with an interrupt waiting: PLP %u, RTI %u, SEI %u, CLI %u done fast\n", waited[0x28], waited[0x40], waited[0x78], waited[0x58]);
     return wrong != 0;
 }
 #endif

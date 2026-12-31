@@ -94,4 +94,5 @@ extern void do_fill(void);
 extern void do_flash(void);
 extern void do_dma_xfer(void);
 extern void do_blit(void);
+extern void do_engines(int fills);
 #endif

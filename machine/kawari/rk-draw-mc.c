@@ -46,7 +46,8 @@ typedef struct {
 typedef struct { uint8_t kind, pad[3]; uint16_t x[8]; } rk_sprx;
 typedef struct { uint8_t kind, s, pad[2]; uint32_t data, p0, p1, p2; } rk_sprdata;
 typedef struct { uint8_t kind, pad; uint16_t line; } rk_line;
-typedef struct { uint8_t kind, pad[15]; uint8_t map[16]; } rk_pal;
+#define PAL_CH 7u
+typedef struct { uint8_t kind, n; uint16_t x; uint32_t c[PAL_CH]; } rk_pal;     /* from picture column x on: colour << 24 | RGB */
 
 typedef struct { uint8_t kind, n; uint16_t e[RK_CEV_MAX]; } rk_cevs;    /* turbo: colour changes of the next cycle */
 
@@ -137,37 +138,159 @@ int rk_fb_skip = -4;          /* picture row in the first line of the frame buff
 unsigned rk_fb_single;        /* composite: lines of the frame buffer, each row is one of them; 0 HDMI: rows doubled */
 unsigned long long rk_fb_lines;
 
-/* Per-line palette on the 8-bit screen. Every distinct colour in use gets
-   its own GPU palette entry (16-255; 0-15 are Circle's console). When the
-   Kawari palette changes, core 2 maps its 16 colours to entries, reusing
-   an entry that holds the same RGB or taking the least recently used one,
-   and sends the 16-byte map down the ring ahead of the next K_LINE. Each
-   line is drawn with the map in effect when it ended, as Kawari VICE's
-   per-scanline palette does. Core 0 uploads entries marked dirty. A frame
-   with more than 240 distinct colours shows some wrong ones. */
+/* Palette changes inside a line, on the 8-bit screen. Every distinct colour in use gets
+   its own GPU palette entry (16-255; 0-15 are Circle's console). Core 2
+   sends the changed colours down the ring ahead of the cycle that shows
+   them: the pixels change at that point of the line, as on the Kawari. (Up
+   to 3.31 a line had one set of colours, the one in effect at its end, as
+   in Kawari VICE. A program that sets red, green and blue in the border
+   then got a whole line in a half-changed colour whenever the line ended
+   between the writes: flickering lines in Lanternfall.) Changes outside the
+   picture are sent together at its next visible cycle.
+   Core 1 maps the 16 colours to entries. A colour gets an entry when a
+   pixel uses it, so half-changed colours in the border need none; it
+   reuses an entry that holds the same RGB, or takes one nobody needs.
+   Core 0 uploads entries marked dirty. A frame with more than 240 distinct
+   colours shows some wrong ones. */
 #define PAL_FIRST 16u
+#define PAL_CYC0 14u                      /* first and last raster cycle with picture pixels */
+#define PAL_CYC1 61u
+_Static_assert((PAL_CYC0 - 1) * 16 == DBUF_FIRST && (PAL_CYC1 - PAL_CYC0 + 1) * 16 == C64_FB_WIDTH, "picture columns");
+volatile int rk_pal_exact = 1;            /* debug, /cia?palx=0: one map per line, as before */
 uint32_t rk_pal_rgb[256];                 /* 0xRRGGBB per entry */
 volatile uint32_t rk_pal_dirty[8];        /* entry bits for core 0 */
+volatile uint32_t rk_pal_sent[8];         /* ... and back: sent to the GPU */
 uint8_t rk_row_map[C64_FB_HEIGHT][16];    /* per line, for core 0's copy */
-static uint32_t pal_seen = ~0u, ent_age, ent_used[256];
-static uint8_t cur_map[16];
-static uint8_t line_map[16];              /* core 1 */
-static uint32_t lut_ver = 1;              /* core 1: bumped by each K_PAL */
+static uint32_t pal_seen = ~0u, pal_sent[16], pal_known;   /* core 2: what core 1 was told */
+/* Core 1 from here. map: entry of each colour, 0 = none yet. */
+typedef struct { uint16_t x; uint8_t map[16]; uint32_t rgb[16]; } rk_colours;
+static rk_colours pal_seg[PAL_CYC1 - PAL_CYC0 + 2];     /* [0]: at the start of this line; then its changes */
+static unsigned pal_segs = 1;
+static uint32_t pal_frame, ent_frame[256];              /* the last picture that used an entry */
+/* The GPU has a new colour only some time after core 1 took an entry for
+   it. Until then (sent, and two pictures later) its pixels use the most
+   similar entry that is ready: ent_sub. The entries start as a colour
+   cube, so there always is one. Without this new colours flashed up in
+   whatever the entry held before, mostly black. */
+static uint8_t ent_wait[256], ent_sub[256];             /* wait: 2 to be sent, 1 sent */
+static uint32_t ent_ready[256];
+static unsigned pal_waiting;                            /* entries with ent_wait */
 unsigned long long rk_pal_allocs;
 
-static uint8_t pal_entry(uint32_t rgb, uint8_t hint)
+static inline void ent_touch(unsigned e) { ent_frame[e] = pal_frame; }
+
+static inline unsigned pal_distance(uint32_t a, uint32_t b)
 {
-    unsigned e, oldest = PAL_FIRST;
-    if (hint >= PAL_FIRST && ent_used[hint] && rk_pal_rgb[hint] == rgb) { ent_used[hint] = ++ent_age; return hint; }
+    const int dr = (int)(a >> 16 & 255) - (int)(b >> 16 & 255), dg = (int)(a >> 8 & 255) - (int)(b >> 8 & 255), db = (int)(a & 255) - (int)(b & 255);
+    return (unsigned)(2 * dr * dr + 4 * dg * dg + db * db);
+}
+
+/* The entry that holds this colour (while the GPU does not have it: its
+   substitute), or 0. */
+static uint8_t pal_find(uint32_t rgb)
+{
+    for (unsigned e = PAL_FIRST; e < 256; e++)
+        if (rk_pal_rgb[e] == rgb) {
+            ent_touch(e);
+            if (!ent_wait[e]) return (uint8_t)e;
+            ent_touch(ent_sub[e]);
+            return ent_sub[e];
+        }
+    return 0;
+}
+
+static inline void pal_dirty(unsigned e) { __atomic_fetch_or(&rk_pal_dirty[e >> 5], 1u << (e & 31), __ATOMIC_RELEASE); }
+
+static void pal_start(void)
+{
+    unsigned e = PAL_FIRST;
+    for (unsigned r = 0; r < 6; r++) for (unsigned g = 0; g < 6; g++) for (unsigned b = 0; b < 6; b++) rk_pal_rgb[e++] = (r * 51) << 16 | (g * 51) << 8 | b * 51;
+    for (unsigned g = 0; e < 256; g++) rk_pal_rgb[e++] = (g * 10 + 8) * 0x10101u;
+    for (e = PAL_FIRST; e < 256; e++) { ent_wait[e] = 2; ent_sub[e] = (uint8_t)e; ent_frame[e] = pal_frame - 1000; pal_dirty(e); }
+    pal_waiting = 256 - PAL_FIRST;
+}
+
+static __attribute__((noinline)) uint8_t pal_entry(uint32_t rgb)
+{
+    unsigned e = pal_find(rgb), take = PAL_FIRST, best = ~0u, sub = 0, near = ~0u;
+    if (e) return (uint8_t)e;
+    /* Of the entries nobody used for two seconds take the most similar one,
+       else the one not used for the longest time. */
+    for (e = PAL_FIRST; e < 256; e++) if (pal_frame - ent_frame[e] > pal_frame - ent_frame[take]) take = e;
     for (e = PAL_FIRST; e < 256; e++) {
-        if (ent_used[e] && rk_pal_rgb[e] == rgb) { ent_used[e] = ++ent_age; return (uint8_t)e; }
-        if (ent_used[e] < ent_used[oldest]) oldest = e;
+        const unsigned d = pal_distance(rk_pal_rgb[e], rgb);
+        if (d < best && pal_frame - ent_frame[e] >= 100) { best = d; take = e; }
     }
-    rk_pal_rgb[oldest] = rgb;
-    ent_used[oldest] = ++ent_age;
+    for (e = PAL_FIRST; e < 256; e++) {
+        const unsigned d = pal_distance(rk_pal_rgb[e], rgb);
+        if (d < near && !ent_wait[e] && e != take) { near = d; sub = e; }
+    }
+    rk_pal_rgb[take] = rgb;
+    if (!ent_wait[take]) pal_waiting++;
+    ent_wait[take] = 2;
+    ent_sub[take] = (uint8_t)(sub ? sub : take);
+    ent_touch(take);
+    ent_touch(ent_sub[take]);
     rk_pal_allocs++;
-    __atomic_fetch_or(&rk_pal_dirty[oldest >> 5], 1u << (oldest & 31), __ATOMIC_RELEASE);
-    return (uint8_t)oldest;
+    pal_dirty(take);
+    return ent_sub[take];
+}
+
+/* Once per picture: entries the GPU has by now. */
+static void pal_ready(void)
+{
+    if (!pal_waiting) return;
+    unsigned done = 0;
+    for (unsigned w = 0; w < 8; w++) {
+        const uint32_t sent = rk_pal_sent[w] ? __atomic_exchange_n(&rk_pal_sent[w], 0u, __ATOMIC_ACQUIRE) : 0;
+        for (unsigned b = 0; b < 32; b++) {
+            const unsigned e = w * 32 + b;
+            /* taken again since: its new colour is still to be sent */
+            if ((sent >> b & 1) && ent_wait[e] == 2 && !(rk_pal_dirty[w] >> b & 1)) { ent_wait[e] = 1; ent_ready[e] = pal_frame + 2; }
+            else if (ent_wait[e] == 1 && (int32_t)(pal_frame - ent_ready[e]) >= 0) { ent_wait[e] = 0; pal_waiting--; done++; }
+        }
+    }
+    if (done) for (unsigned k = 0; k < 16; k++) pal_seg[0].map[k] = pal_find(pal_seg[0].rgb[k]);
+}
+
+static void pal_change(const rk_pal *p)
+{
+    rk_colours *c = &pal_seg[pal_segs - 1];
+    if (p->x > c->x && pal_segs < sizeof pal_seg / sizeof *pal_seg) {
+        c[1] = c[0]; c++; pal_segs++;
+        c->x = p->x;
+    }
+    for (unsigned i = 0; i < p->n; i++) {
+        const unsigned k = p->c[i] >> 24 & 15;
+        c->rgb[k] = p->c[i] & 0xffffff;
+        c->map[k] = pal_find(c->rgb[k]);
+    }
+}
+
+/* Entries for the colours this line's pixels use and that have none. */
+static void pal_complete(const uint8_t *px)
+{
+    for (unsigned s = 0; s < pal_segs; s++) {
+        rk_colours *c = &pal_seg[s];
+        unsigned none = 0;
+        for (unsigned k = 0; k < 16; k++) { none |= (unsigned)!c->map[k] << k; ent_frame[c->map[k]] = pal_frame; }
+        if (!none) continue;
+        const unsigned end = s + 1 < pal_segs ? pal_seg[s + 1].x : C64_FB_WIDTH;
+        unsigned used = 0;
+        for (unsigned x = c->x; x < end; x++) used |= 1u << (px[x] & 15);
+        none &= used;
+        for (unsigned k = 0; k < 16; k++) {
+            if (!(none >> k & 1)) continue;
+            c->map[k] = pal_entry(c->rgb[k]);
+            for (unsigned t = s + 1; t < pal_segs && pal_seg[t].rgb[k] == c->rgb[k]; t++) pal_seg[t].map[k] = c->map[k];
+        }
+    }
+}
+
+/* The next line starts with the colours this one ended with. */
+static inline void pal_next_line(void)
+{
+    if (pal_segs > 1) { pal_seg[0] = pal_seg[pal_segs - 1]; pal_seg[0].x = 0; pal_segs = 1; }
 }
 /* What the frame buffer holds, per line, as a 64-bit fingerprint of the
    pixels and the palette version: unchanged lines are not written again
@@ -180,6 +303,9 @@ volatile int rk_fb_invalidate;
 unsigned long long rk_pal_changes;
 static int inline_mode;          /* no core 1: core 0 replays each record itself */
 static inline void replay(const rk_slot *p);
+#ifdef RK_PALTEST
+static void pt_note(void);
+#endif
 
 /* Core 1, inside long work (a line written to HDMI): honour core 2's bus
    pause at once, as between records. Core 2 waits only ~2 us for the
@@ -271,10 +397,34 @@ void rk_mc_init(void)
 extern int rk_vprof_on;
 unsigned long long rk_mprof[4];   /* debug: sprite-x, sprite data+vb/cb, cycle record, tail */
 #define MP(i) do { if (rk_vprof_on) { const unsigned long long _n = rk_pcc(); rk_mprof[i] += _n - mp_t; mp_t = _n; } } while (0)
+static __attribute__((noinline)) void pal_send(unsigned x)
+{
+    pal_seen = c64_palette_serial;
+    rk_pal_changes++;
+    rk_slot *p = NULL;
+    for (unsigned i = 0; i < 16; i++) {
+        const uint32_t rgb = c64_palette_rgb[i] & 0xffffff;
+        if (pal_known && rgb == pal_sent[i]) continue;
+        pal_sent[i] = rgb;
+        if (!p) { p = slot_alloc(); p->pl.kind = K_PAL; p->pl.x = (uint16_t)x; p->pl.n = 0; }
+        p->pl.c[p->pl.n++] = i << 24 | rgb;
+        if (p->pl.n == PAL_CH) { slot_commit(); p = NULL; }
+    }
+    if (p) slot_commit();
+    pal_known = 1;
+}
+
 void rk_mc_cycle(void)
 {
     int s;
     unsigned long long mp_t = rk_vprof_on ? rk_pcc() : 0;
+
+#ifdef RK_PALTEST
+    pt_note();
+#endif
+    if (__builtin_expect(c64_palette_serial != pal_seen, 0) && vicii.raster_cycle - PAL_CYC0 <= PAL_CYC1 - PAL_CYC0
+        && rk_pal_exact && c64_fb_row(vicii.raster_line, c64_ntsc) >= 0)
+        pal_send((vicii.raster_cycle - PAL_CYC0) * 16);
 
     /* sprite X positions (drawing copies them every cycle) */
     if (rk_sprx_dirty || !x_valid) {
@@ -384,15 +534,7 @@ void rk_mc_cycle(void)
 void rk_mc_line_end(unsigned line)
 {
     rk_slot *p;
-    if (c64_palette_serial != pal_seen) {
-        pal_seen = c64_palette_serial;
-        rk_pal_changes++;
-        for (unsigned i = 0; i < 16; i++) cur_map[i] = pal_entry(c64_palette_rgb[i], cur_map[i]);
-        p = slot_alloc();
-        p->pl.kind = K_PAL;
-        memcpy(p->pl.map, cur_map, 16);
-        slot_commit();
-    }
+    if (!rk_pal_exact && c64_palette_serial != pal_seen) pal_send(0);
     p = slot_alloc();
     p->ln.kind = K_LINE;
     p->ln.line = (uint16_t)line;
@@ -452,7 +594,7 @@ static void cap_start(void)
     put32(h + 148, cfp);
     for (int p = 0; p < 8; p++)
         for (int e = 0; e < 4; e++) h[152 + p * 4 + e] = vicii_extended_palette(p, e);
-    memcpy(h + 184, line_map, 16);
+    memcpy(h + 184, pal_seg[pal_segs - 1].map, 16);
     for (int s = 0; s < 8; s++) {
         put32(h + 200 + 4 * s, (uint32_t)rk_vd.sprite[s].x);
         put32(h + 232 + 4 * s, rk_vd.sprite[s].data);
@@ -478,6 +620,126 @@ static inline uint64_t line_hash(const uint8_t *src)
     const uint64_t *w = (const uint64_t *)src;
     for (unsigned i = 0; i < C64_FB_WIDTH / 8; i++) fp = (fp ^ w[i]) * 0x100000001b3ull;
     return fp;
+}
+
+#ifdef RK_PALTEST
+/* PC test: core 2 notes the colours of every cycle; core 1 compares every
+   pixel it sent to HDMI with the colour in effect at its cycle. */
+#include <stdio.h>
+#include <stdlib.h>
+static uint32_t pt_rgb[312][64][16];
+static unsigned char pt_fb[C64_FB_HEIGHT * 2][C64_FB_WIDTH];
+static unsigned long long pt_sub; static unsigned pt_far;
+static unsigned long long pt_px, pt_bad, pt_lines, pt_bad_lines, pt_split;
+static void pt_note(void)
+{
+    if (!vicii.raster_cycle && vicii.raster_line == 100)       /* stands in for core 0 */
+        for (unsigned w = 0; w < 8; w++) __atomic_fetch_or(&rk_pal_sent[w], __atomic_exchange_n(&rk_pal_dirty[w], 0u, __ATOMIC_ACQ_REL), __ATOMIC_RELEASE);
+    if (vicii.raster_line < 312 && vicii.raster_cycle < 64) memcpy(pt_rgb[vicii.raster_line][vicii.raster_cycle], c64_palette_rgb, 64);
+}
+static void pt_check(unsigned line, unsigned y)
+{
+    unsigned bad = 0;
+    for (unsigned x = 0; x < C64_FB_WIDTH; x++) {
+        const uint32_t want = pt_rgb[line][PAL_CYC0 + x / 16][c64_framebuffer[y][x] & 15] & 0xffffff;
+        for (unsigned k = 0; k < 2; k++) {
+            const uint32_t got = rk_pal_rgb[pt_fb[y * 2 + k][x]];
+            if (got == want || pal_frame < 6) continue;
+            const uint8_t e = pt_fb[y * 2 + k][x];
+            unsigned sub = 0;
+            for (unsigned w = PAL_FIRST; w < 256 && !sub; w++) sub = ent_wait[w] && rk_pal_rgb[w] == want && ent_sub[w] == e && !ent_wait[e];
+            if (sub) { pt_sub++; if (pal_distance(got, want) > pt_far) pt_far = pal_distance(got, want); } else bad++;
+        }
+    }
+    pt_px += 2 * C64_FB_WIDTH; pt_bad += bad; pt_lines++; pt_bad_lines += bad != 0; pt_split += pal_segs > 1;
+}
+static void pt_end(void)
+{
+    printf("paltest: %llu pixels, %llu wrong; %llu lines, %llu with wrong pixels, %llu with a change inside; %llu entries taken\n",
+           pt_px, pt_bad, pt_lines, pt_bad_lines, pt_split, rk_pal_allocs);
+    printf("paltest: %llu pixels in a similar colour for a moment, largest distance %u (black to white is 455175)\n", pt_sub, pt_far);
+}
+static __attribute__((constructor)) void pt_start(void)
+{
+    if (getenv("PALX")) rk_pal_exact = atoi(getenv("PALX"));
+    rk_fb_base = pt_fb[0]; rk_fb_pitch = C64_FB_WIDTH; rk_fb_skip = 0; rk_fb_direct = 1;
+    atexit(pt_end);
+}
+#endif
+
+/* A line is complete: into the picture, and out to HDMI. */
+#ifdef RK_PALTEST
+#define PT_CHECK pt_check(line, y)
+#else
+#define PT_CHECK (void)0
+#endif
+static inline void line_done(unsigned line)
+{
+    if (__builtin_expect(rk_cap_state == 1, 0) && line >= C64_NTSC_LAST + 1 && line < C64_FB_FIRST_LINE) cap_start();
+    const int row = c64_fb_row(line, c64_ntsc);
+    if (!line) {
+        if (!pal_frame) pal_start();
+        pal_frame++;
+        pal_ready();
+    }
+    if (row >= 0) {
+        const unsigned y = (unsigned)row;
+        memcpy(c64_framebuffer[y], &rk_vd.dbuf[DBUF_FIRST], C64_FB_WIDTH);
+        /* one map per line for core 0 and the streams: that of the middle */
+        pal_complete(c64_framebuffer[y]);
+        unsigned mid = 0;
+        while (mid + 1 < pal_segs && pal_seg[mid + 1].x <= C64_FB_WIDTH / 2) mid++;
+        memcpy(rk_row_map[y], pal_seg[mid].map, 16);
+        if (__builtin_expect(rk_cap_state == 2, 0)) {
+            if (rk_cap_nlines < rk_cap_max_lines) rk_cap_hash[rk_cap_nlines++] = line_hash(c64_framebuffer[y]);
+            else cap_finish();
+        }
+        if (rk_fb_direct) {
+            /* Real-time output: the finished line goes straight to the
+               (8-bit, write-combined) HDMI frame buffer, doubled,
+               unless it is unchanged since the last frame. */
+            const uint8_t *src = c64_framebuffer[y];
+            if (rk_fb_invalidate) {
+                rk_fb_invalidate = 0;
+                memset(fb_shown_fp, 0, sizeof fb_shown_fp);
+            }
+            {
+                const uint64_t *w = (const uint64_t *)src;
+                /* pixels and this line's colour map (not a change
+                   counter: a split that repeats every frame then
+                   leaves its lines unchanged) */
+                uint64_t m0, m1;
+                memcpy(&m0, pal_seg[0].map, 8); memcpy(&m1, pal_seg[0].map + 8, 8);
+                uint64_t fp = ((0x9e3779b97f4a7c15ull ^ m0) * 0x100000001b3ull ^ m1) * 0x100000001b3ull;
+                for (unsigned i = 0; i < C64_FB_WIDTH / 8; i++)
+                    fp = (fp ^ w[i]) * 0x100000001b3ull;
+                for (unsigned i = 1; i < pal_segs; i++) {
+                    memcpy(&m0, pal_seg[i].map, 8); memcpy(&m1, pal_seg[i].map + 8, 8);
+                    fp = (((fp ^ pal_seg[i].x) * 0x100000001b3ull ^ m0) * 0x100000001b3ull ^ m1) * 0x100000001b3ull;
+                }
+                fp |= 1;                       /* never 0 (0 = invalid) */
+                const unsigned long long tf = c1_now(); rk_c1prof[1] += tf - c1_t; c1_t = tf;
+                if (fb_shown_fp[y] == fp) { rk_fb_skipped++; PT_CHECK; return; }
+                fb_shown_fp[y] = fp;
+            }
+            const int at = row - rk_fb_skip;
+            if (rk_fb_single && (at < 0 || at >= (int)rk_fb_single)) return;
+            uint64_t *r1 = (uint64_t *)(rk_fb_base + (rk_fb_single ? at : 2 * at) * rk_fb_pitch);
+            uint64_t *r2 = rk_fb_single ? r1 : (uint64_t *)((unsigned char *)r1 + rk_fb_pitch);
+            const uint8_t *map = pal_seg[0].map;
+            unsigned seg = 1, next = pal_segs > 1 ? pal_seg[1].x : C64_FB_WIDTH;
+            for (unsigned x = 0; x < C64_FB_WIDTH; x += 8) {
+                if (x == next) { map = pal_seg[seg++].map; next = seg < pal_segs ? pal_seg[seg].x : C64_FB_WIDTH; }
+                if ((x & 63) == 0) quiet_point();
+                uint64_t v = 0;
+                for (unsigned k = 0; k < 8; k++) v |= (uint64_t)map[src[x + k] & 15] << (8 * k);
+                r1[x / 8] = v; if (r2 != r1) r2[x / 8] = v;
+            }
+            rk_fb_lines++;
+            PT_CHECK;
+            { const unsigned long long tw = c1_now(); rk_c1prof[2] += tw - c1_t; c1_t = tw; }
+        }
+    }
 }
 
 static inline void replay(const rk_slot *p)
@@ -532,8 +794,7 @@ static inline void replay(const rk_slot *p)
         break;
     }
     case K_PAL:
-        memcpy(line_map, p->pl.map, 16);
-        lut_ver++;
+        pal_change(&p->pl);
         break;
     case K_CEV:
         rk_cev_dn = p->cv.n;
@@ -550,58 +811,10 @@ static inline void replay(const rk_slot *p)
         rk_vd.sprite[s].plane2 = p->sd.p2;
         break;
     }
-    case K_LINE: {
-        const unsigned line = p->ln.line;
-        if (__builtin_expect(rk_cap_state == 1, 0) && line >= C64_NTSC_LAST + 1 && line < C64_FB_FIRST_LINE) cap_start();
-        const int row = c64_fb_row(line, c64_ntsc);
-        if (row >= 0) {
-            const unsigned y = (unsigned)row;
-            memcpy(c64_framebuffer[y], &rk_vd.dbuf[DBUF_FIRST], C64_FB_WIDTH);
-            memcpy(rk_row_map[y], line_map, 16);
-            if (__builtin_expect(rk_cap_state == 2, 0)) {
-                if (rk_cap_nlines < rk_cap_max_lines) rk_cap_hash[rk_cap_nlines++] = line_hash(c64_framebuffer[y]);
-                else cap_finish();
-            }
-            if (rk_fb_direct) {
-                /* Real-time output: the finished line goes straight to the
-                   (8-bit, write-combined) HDMI frame buffer, doubled,
-                   unless it is unchanged since the last frame. */
-                const uint8_t *src = c64_framebuffer[y];
-                if (rk_fb_invalidate) {
-                    rk_fb_invalidate = 0;
-                    memset(fb_shown_fp, 0, sizeof fb_shown_fp);
-                }
-                {
-                    const uint64_t *w = (const uint64_t *)src;
-                    /* pixels and this line's colour map (not a change
-                       counter: a split that repeats every frame then
-                       leaves its lines unchanged) */
-                    uint64_t m0, m1;
-                    memcpy(&m0, line_map, 8); memcpy(&m1, line_map + 8, 8);
-                    uint64_t fp = ((0x9e3779b97f4a7c15ull ^ m0) * 0x100000001b3ull ^ m1) * 0x100000001b3ull;
-                    for (unsigned i = 0; i < C64_FB_WIDTH / 8; i++)
-                        fp = (fp ^ w[i]) * 0x100000001b3ull;
-                    fp |= 1;                       /* never 0 (0 = invalid) */
-                    const unsigned long long tf = c1_now(); rk_c1prof[1] += tf - c1_t; c1_t = tf;
-                    if (fb_shown_fp[y] == fp) { rk_fb_skipped++; break; }
-                    fb_shown_fp[y] = fp;
-                }
-                const int at = row - rk_fb_skip;
-                if (rk_fb_single && (at < 0 || at >= (int)rk_fb_single)) break;
-                uint64_t *r1 = (uint64_t *)(rk_fb_base + (rk_fb_single ? at : 2 * at) * rk_fb_pitch);
-                uint64_t *r2 = rk_fb_single ? r1 : (uint64_t *)((unsigned char *)r1 + rk_fb_pitch);
-                for (unsigned x = 0; x < C64_FB_WIDTH; x += 8) {
-                    if ((x & 63) == 0) quiet_point();
-                    uint64_t v = 0;
-                    for (unsigned k = 0; k < 8; k++) v |= (uint64_t)line_map[src[x + k] & 15] << (8 * k);
-                    r1[x / 8] = v; if (r2 != r1) r2[x / 8] = v;
-                }
-                rk_fb_lines++;
-                { const unsigned long long tw = c1_now(); rk_c1prof[2] += tw - c1_t; c1_t = tw; }
-            }
-        }
+    case K_LINE:
+        line_done(p->ln.line);
+        pal_next_line();
         break;
-    }
     default:
         break;
     }

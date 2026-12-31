@@ -179,7 +179,7 @@ unsigned rk_real_ba_waits;
 unsigned rad_read_late;     /* the last rad_peek: 1 = sampled after phi2, 2 = address late; the value may be wrong */
 static u32 late_limit = 690;                    /* phi2 rises after 507 ns (PAL) or 489 ns (NTSC) */
 void rad_set_fast_clock(bool ntsc) { late_limit = ntsc ? 664 : 690; }
-u8 rad_peek(u16 addr)
+RK_BUS_CODE u8 rad_peek(u16 addr)
 {
     u8 x;
     BUS_RESYNC_STAMP
@@ -204,7 +204,7 @@ unsigned rad_write_min_ns = 280;       /* /cia?wmin=N; 0 = never repeat */
 u32 rad_write_window;                  /* ARM cycles, last write */
 u32 rad_write_hist[8], rad_write_repeats;
 u32 rad_sid_hist[8], rad_sid_repeats;  /* the same for the SID */
-static void __attribute__((noinline)) poke_port(u16 addr, u8 value, u32 *hist, u32 *repeats)
+static void RK_BUS_CODE __attribute__((noinline)) poke_port(u16 addr, u8 value, u32 *hist, u32 *repeats)
 {
     for (unsigned tries = 0; ; tries++) {
         if (!tries) BUS_RESYNC_STAMP
@@ -229,7 +229,7 @@ static void __attribute__((noinline)) poke_port(u16 addr, u8 value, u32 *hist, u
         ++*repeats;
     }
 }
-void rad_poke(u16 addr, u8 value)
+RK_BUS_CODE void rad_poke(u16 addr, u8 value)
 {
     if ((addr & 0xff0d) == 0xdd00) { poke_port(addr, value, rad_write_hist, &rad_write_repeats); return; }    /* $DD00, $DD02 */
     if ((addr & 0xfc00) == 0xd400) { poke_port(addr, value, rad_sid_hist, &rad_sid_repeats); return; }        /* SID */
@@ -239,6 +239,169 @@ void rad_poke(u16 addr, u8 value)
     status.writes++;
 }
 
+/* n bytes to consecutive addresses, one every bus cycle (more while the
+   VIC-II has the bus). step 0: all to one address. hist: how long each write
+   lasted, in 64 ns steps. */
+unsigned rad_poke_run(u16 addr, const u8 *data, unsigned n, unsigned step, u32 *hist, u16 *ns_of, unsigned min_ns)
+{
+    unsigned repeats = 0, tries = 0;
+    BUS_RESYNC_STAMP
+    for (unsigned i = 0; i < n;) {
+        emuWriteByteREU_p1(g2, addr, data[i]);
+        g2 = read32(ARM_GPIO_GPLEV0);
+        u64 t1;
+        READ_CYCLE_COUNTER(t1)
+        const bool missed = VIC_HALF_CYCLE;
+        while (CPU_HALF_CYCLE) g2 = read32(ARM_GPIO_GPLEV0);
+        RESTART_CYCLE_COUNTER
+        const u32 ns = missed ? 0 : u32(armCycleCounter - t1) * 1000 / arm_mhz_now;
+        WAIT_UP_TO_CYCLE(reu.TIMING_DATA_HOLD);
+        DISABLE_ADDRESS_LATCH_AND_BUSTRANSCEIVER(false)
+        hist[ns / 64 > 7 ? 7 : ns / 64]++;
+        ns_of[i] = u16(ns);
+        if (ns < min_ns && tries < 3) { tries++; repeats++; continue; }   /* too short: once more */
+        tries = 0; i++; addr = u16(addr + step);
+    }
+    status.writes += n;
+    return repeats;
+}
+
+/* For the native VIC-II (core 3): when the last access ended less than 85 ns
+   ago (its cycle has just begun), use this very bus cycle. */
+extern "C" u32 c64_hz;               /* its bus clock, from c64.h */
+u32 rad_nv_limit = 700;               /* at 1400 MHz; PHI2 rises at 710 (PAL) */
+u32 rad_nv_where[2];
+u32 rad_nv_late, rad_nv_short;         /* given up before writing: address too late; written, but too short */
+/* aim: generic timer tick after which the bus cycle shall begin. Call it about
+   a microsecond earlier: there is a lot to do before. */
+u64 rad_nv_tick;
+static inline u64 gtick(void) { u64 t; asm volatile("isb; mrs %0, cntvct_el0" : "=r"(t)); return t; }
+u32 rad_nv_early;                       /* beginnings put right by more than 1/16 cycle */
+u32 rad_nv_ba;                         /* written while BA was low */
+/* watch: the program wrote this while BA was low. A 6510 may still write in
+   the first three cycles of that, before the VIC-II takes the bus: so may we,
+   if BA was seen high three cycles before at most. Called four cycles early,
+   to look at BA in the cycles before. */
+unsigned rad_nv_write(u16 addr, u8 value, u64 aim, bool watch)
+{
+    u64 high_at = 0;                       /* the last cycle in which BA was high */
+    static u64 last __attribute__((aligned(64)));   /* this core's counter: only core 3 writes here */
+    /* All on the stack, hiding the file's own of the same name: those are
+       shared with core 2, and fetching them in mid-cycle took too long. */
+    u32 g2;
+    u64 armCycleCounter = 0;
+    /* No later limit for registers and colour RAM either: they take an address
+       that comes after PHI2 has risen, but some bytes of the RAM were then
+       damaged (tried on a 250469 board with 850). */
+    const u32 t_latch = reu.TIMING_ENABLE_RWOUT_ADDR_LATCH_WRITING, t_hold = reu.TIMING_DATA_HOLD, t_ba = reu.TIMING_BA_SIGNAL_AVAIL,
+              t_limit = at_mhz(rad_nv_limit), mhz = arm_mhz_now;
+    /* Where a bus cycle begins is seen by reading the pins; when another core
+       holds a reading up, it seems to begin later, never earlier. So of the
+       cycles seen, the earliest counts, one cycle's length added for each
+       (in 1/16 ARM cycles). */
+    const u64 length = u64(mhz) * 16000000 / c64_hz;
+    u64 begin = 0, seen = 0;               /* seen: the last beginning by that count */
+#define CYCLE_BEGINS { \
+        begin = armCycleCounter * 16; \
+        if (seen) { \
+            while (seen + length / 2 < begin) seen += length; \
+            if (seen < begin) { if (begin - seen > length / 16) rad_nv_early++; begin = seen; armCycleCounter = begin / 16; } \
+        } \
+        seen = begin; }
+    u64 c;
+    READ_CYCLE_COUNTER(c)
+    /* Time enough for a write in the very next cycle: the address goes out at 467. */
+    bool wait = c - last > at_mhz(220) || aim > gtick();
+    unsigned repeats = 0;
+    for (;; repeats++) {
+        /* As emuWriteByteREU_p1, but the write itself (R/W low, data on) only
+           follows if the address was there well before PHI2 rose. Other cores'
+           GPIO and memory traffic can delay ours; then $D020 hit $D021. */
+        /* The address goes into its latches ahead of the cycle, when there is
+           time for it; their outputs are still off. */
+        u32 A = addr, DD;
+        asm volatile("rbit %w0, %w1" : "=r"(A) : "r"(A));
+        DD = (A & 0x00ff0000) << (D0 - 16);
+        SET_GPIO(bLATCH_A0 | bLATCH_A8 | DD);
+        CLR_GPIO(bDMA_OUT | (D_FLAG & (~DD)));
+        DD = (A & 0xff000000) >> (24 - D0);
+        CLR_GPIO(bLATCH_A8);
+        SET_GPIO(DD | bRW_OUT);
+        CLR_GPIO((D_FLAG & (~DD)));
+        CLR_GPIO(bLATCH_A0 | bDIR_Dx);
+        /* R/W drives high from here on, as nobody else does. It reads a register
+           back, which can take long: not in the cycle itself. */
+        OUT_GPIO(RW_OUT);
+        if (wait) {
+            g2 = read32(ARM_GPIO_GPLEV0);      /* all of it has arrived */
+            while (gtick() + 22 < aim) {
+                WAIT_FOR_CPU_HALFCYCLE
+                WAIT_FOR_VIC_HALFCYCLE
+                RESTART_CYCLE_COUNTER
+                CYCLE_BEGINS
+                if (!watch) continue;
+                const u64 t = gtick();
+                WAIT_UP_TO_CYCLE(t_latch);
+                g2 = read32(ARM_GPIO_GPLEV0);
+                if (g2 & bBA) high_at = t;
+            }
+            while (gtick() < aim) { }
+            BUS_RESYNC
+            CYCLE_BEGINS
+            rad_nv_tick = gtick();
+            wait = false;
+        } else { armCycleCounter = last; seen = last * 16; rad_nv_tick = gtick(); }
+        WAIT_UP_TO_CYCLE(t_latch);
+        if (g2 & bBA) high_at = rad_nv_tick - 20;    /* g2 is from the start of this cycle, before BA changes: that is the cycle before */
+        else if (high_at && gtick() - high_at < 3 * 20 + 14) rad_nv_ba++;   /* 19 ticks a cycle, this is 0.4 after its start */
+        else {
+            do {
+                WAIT_FOR_CPU_HALFCYCLE
+                WAIT_FOR_VIC_HALFCYCLE
+                RESTART_CYCLE_COUNTER
+                CYCLE_BEGINS
+                WAIT_UP_TO_CYCLE(t_ba);        /* early enough for the address to go out in this cycle */
+                g2 = read32(ARM_GPIO_GPLEV0);
+            } while (!(g2 & bBA));
+            WAIT_UP_TO_CYCLE(t_latch);
+        }
+        u64 t0;
+        READ_CYCLE_COUNTER(t0)
+        CLR_GPIO(bLATCH_A_OE);
+        g2 = read32(ARM_GPIO_GPLEV0);          /* completes after the address went out */
+        u64 t1;
+        READ_CYCLE_COUNTER(t1)
+        bool good = VIC_HALF_CYCLE && t1 - armCycleCounter < t_limit;
+        if (good) {
+            DD = value << D0;
+            SET_GPIO(DD);
+            CLR_GPIO((D_FLAG & (~DD)));
+            WAIT_FOR_CPU_HALFCYCLE
+            CLR_GPIO(bLATCH_A_OE | bOE_Dx | bRW_OUT);
+            g2 = read32(ARM_GPIO_GPLEV0);
+            READ_CYCLE_COUNTER(t1)
+            const bool missed = VIC_HALF_CYCLE;
+            while (CPU_HALF_CYCLE) g2 = read32(ARM_GPIO_GPLEV0);
+            RESTART_CYCLE_COUNTER
+            CYCLE_BEGINS
+            good = !missed && u32(armCycleCounter - t1) * 1000 / mhz >= 280;
+            if (!good) rad_nv_short++;
+        } else {
+            rad_nv_late++;
+            rad_nv_where[t0 - armCycleCounter > t_latch + 60 ? 0 : 1]++;     /* before the address went out, or then */
+            WAIT_FOR_CPU_HALFCYCLE
+            WAIT_FOR_VIC_HALFCYCLE
+            RESTART_CYCLE_COUNTER
+            CYCLE_BEGINS
+        }
+        WAIT_UP_TO_CYCLE(t_hold);
+        DISABLE_ADDRESS_LATCH_AND_BUSTRANSCEIVER(false)
+        last = armCycleCounter;
+        if (good || repeats >= 6) return repeats;
+    }
+}
+
+#undef CYCLE_BEGINS
 void rad_lines(bool *irq, bool *nmi)
 {
     u32 g = read32(ARM_GPIO_GPLEV0);

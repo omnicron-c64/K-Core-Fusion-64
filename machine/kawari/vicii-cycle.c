@@ -462,46 +462,8 @@ int vicii_cycle(void)
     VP(1);
 
     if (vicii_engines_busy()) {
-        // 16 ticks each half cycle for blitter
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-
-        // 4 bytes per half cycle for copy
-        do_copy();
-        do_copy();
-        do_copy();
-        do_copy();
-
-        // 16 bytes per half cycle for fill
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
+        // 2 pixels of a blit, 4 bytes of a copy or 15 of a fill
+        do_engines(15);
 
         // 2 ticks per half cycle for flash
         do_flash();
@@ -753,47 +715,8 @@ int vicii_cycle(void)
     cycle_phi2_fetch(vicii.cycle_flags); // KAWARI
 
     if (vicii_engines_busy()) {
-        // 16 ticks each half cycle for blitter
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-        do_blit();
-
-        // 4 bytes per half cycle for copy
-        do_copy();
-        do_copy();
-        do_copy();
-        do_copy();
-
-        // 16 bytes per half cycle for fill
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
-        do_fill();
+        // 2 pixels of a blit, 4 bytes of a copy or 16 of a fill
+        do_engines(16);
 
         // Do DMA on idle cycles
         if (vicii.idle_state) {

@@ -116,7 +116,8 @@ private:
 
     void sample()
     {
-        if (!want) { hs_shift = 0; goal = orig_div; locked = 0; why = div == orig_div ? "off" : "going back"; return; }
+        /* The picture on the native VIC-II ties the emulation to the real beam. */
+        if (!want || rk_nv_on) { hs_shift = 0; goal = orig_div; locked = 0; why = div == orig_div ? "off" : "going back"; return; }
         u64 daif; asm volatile("mrs %0, daif; msr daifset, #3" : "=r"(daif));
         const u32 st = dispstat(chan);
         const u64 t = pmu();

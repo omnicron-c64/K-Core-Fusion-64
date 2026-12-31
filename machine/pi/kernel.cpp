@@ -13,10 +13,12 @@
  *
  * LAN (optional): GET /status, GET /screen, POST /type, and the RAM boot
  * protocol (POST /boot, /boot-commit, /boot-cancel) used by tools/. */
+/* First in this file, so next to rad_io.o: see RK_BUS_CODE in rad_io.h. */
+asm(".section .text.rkbus,\"ax\",@progbits\n.previous");
 extern int rk_read_at_phi2_end;
 extern unsigned rk_real_ba_waits;
 extern void initCycleCounter();   /* rad/lowlevel_arm64.cpp: PMU cycle counter, per core */
-#define RK_DIAG_VERSION "3.30"
+#define RK_DIAG_VERSION "3.38"
 #include <circle/koptions.h>
 #include <circle/devicenameservice.h>
 #include <circle/screen.h>
@@ -273,6 +275,7 @@ static u32 arm_real_mhz;         /* measured: PMU cycles against the generic tim
 static u64 rad_rescales;
 static bool arm_set_ok; static u32 arm_set_reply;   /* firmware answer to the fixed ARM clock */
 static u64 t0_ticks, t0_clk;
+
 static u64 lag_resyncs, max_lag_us;
 /* Pacing clock: the ARM generic timer (19.2 MHz). Unlike the PMU cycle
    counter it keeps counting while the core sleeps in wfe and does not
@@ -444,8 +447,30 @@ static inline unsigned core_id(void) { u64 m; asm volatile("mrs %0, mpidr_el1" :
    takes interrupts; on core 0 (menu, diagnostics) mask them around the
    access. Circle's EnterCritical keeps one global nesting level, so core 2
    must never call it. */
-static inline void bus_crit_enter(void) { if (core_id() == 0) EnterCritical(FIQ_LEVEL); }
-static inline void bus_crit_leave(void) { if (core_id() == 0) LeaveCritical(); }
+/* With the picture on the native VIC-II core 3 uses the bus too (nativevic.h):
+   then a lock, and core 3 gives way when it is wanted. */
+static volatile u32 bl_owner, bl_want;
+static u32 bl_depth;
+static inline bool bus_wanted(void) { return bl_want != 0; }
+static void __attribute__((noinline, cold)) bl_take(void)
+{
+    const u32 me = core_id() + 1;
+    if (bl_owner == me) { bl_depth++; return; }
+    if (me != 4) __atomic_add_fetch(&bl_want, 1, __ATOMIC_SEQ_CST);
+    for (;;) {
+        u32 none = 0;
+        if ((me != 4 || !bl_want) && __atomic_compare_exchange_n(&bl_owner, &none, me, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) break;
+    }
+    if (me != 4) __atomic_sub_fetch(&bl_want, 1, __ATOMIC_SEQ_CST);
+    bl_depth = 1;
+}
+static void __attribute__((noinline, cold)) bl_drop(void)
+{
+    if (bl_owner != core_id() + 1 || --bl_depth) return;
+    __atomic_store_n(&bl_owner, 0, __ATOMIC_RELEASE);
+}
+static inline void bus_crit_enter(void) { if (core_id() == 0) EnterCritical(FIQ_LEVEL); if (__builtin_expect(rk_nv_on, 0)) bl_take(); }
+static inline void bus_crit_leave(void) { if (__builtin_expect(rk_nv_on, 0)) bl_drop(); if (core_id() == 0) LeaveCritical(); }
 
 /* Real ARM clock over one stretch of busy work (no wfe inside, which would
    stop the cycle counter). If the firmware capped or restored the clock,
@@ -496,8 +521,10 @@ static unsigned long long rk_pal_upload_fails;   /* failed GPU palette uploads (
 extern unsigned long long rk_pal_changes;   /* rk-draw-mc.c: palettes sent to core 1 */
 extern u32 rk_pal_rgb[256];                 /* GPU palette entries (0xRRGGBB) */
 extern volatile u32 rk_pal_dirty[8];        /* entries core 0 must upload */
+extern volatile u32 rk_pal_sent[8];         /* entries it has uploaded */
 extern u8 rk_row_map[][16];                 /* per line: colour -> entry */
 extern unsigned long long rk_pal_allocs;
+extern volatile int rk_pal_exact;           /* colours change inside a line, not per line */
 extern unsigned long long rk_fb_yields;     /* core 1 paused mid-line for a bus access */
 extern "C" volatile int rk_mc_loose;        /* serial transfer: no collision lockstep */
 extern "C" unsigned long long rk_mc_loose_lines;
@@ -559,7 +586,7 @@ static bool iec_locked;   /* t0 is on the bus-cycle grid of a serial-bus write *
 static void iec_note(char kind, u64 t_start, u64 t_end);   /* debug trace, below */
 static bool frame_slack = true;      /* /cia?slack=0|1 */
 static u32 frame_slacks;
-static void pace_to(u64 clk, u64 early = 0, bool access = true)
+RK_BUS_CODE static void pace_to(u64 clk, u64 early = 0, bool access = true)
 {
     const u64 target = t0_ticks + clk_to_ticks(clk);
     const u64 wake = target - early * pmu_hz / c64_hz;
@@ -672,8 +699,10 @@ void rk_core2_main(void);
 static volatile int core2_state;      /* 0 off, 1 emulating, 2 parked */
 static volatile int core1_stop;
 static volatile int core1_state;      /* 0 off, 1 drawing, 2 parking */
+extern "C" uint64_t drive_idle_ticks;
 static volatile int core3_state;      /* 0 off, 1 running the 1541, 2 parked */
 
+#include "nativevic.h"
 /* Core 3 (from core1.S): the emulated drives, until core3_park(). The second
    has its own stack; each hands the core over when it has to wait. */
 extern "C" void rk_co_switch(u64 *save, u64 *load);
@@ -740,6 +769,7 @@ static bool core_start(unsigned n)
 static void core3_park(void)
 {
     if (core3_state != 1) return;
+    nv_set(false);
     drive_core_stop();
     asm volatile("dsb sy; sev" ::: "memory");
     for (unsigned i = 0; i < 1000 && __atomic_load_n(&core3_state, __ATOMIC_ACQUIRE) != 2; i++)
@@ -819,6 +849,18 @@ static u64 iec_held_ms = 10000;     /* /cia?held=ms: like iec_quiet_ms, while th
    $D7FF, stay on the network, whatever it goes on doing with $DD00. */
 static inline bool iec_test_over(void) { return iec_held_ms < 10000 && c64_get_stats()->exit_written; }
 
+/* New HDMI colours in serial-bus mode: a program may hold a line for
+   seconds without a transfer (a cartridge that never set $DD02, a loader at
+   rest, the KERNAL after a reset). While nothing has read $DD00 or changed
+   a line for this long, core 0 sends them; a transfer, or a wait for the
+   drive, reads $DD00 all the time. Writes that change no line do not count:
+   programs switch the VIC-II's bank with them.
+   /cia?ipal=ms (0: not in serial-bus mode at all, as before 3.31). */
+static u64 iec_pal_ms = 100;
+static volatile u64 iec_used_at;                /* pmu() at the last use of the lines, core 2 */
+static u32 rk_pal_fail_us;                      /* a failed upload: time since the one before */
+static u32 iec_pal_sent, iec_pal_us, iec_pal_wait_ms;   /* /status: uploads, the longest one, the longest wait for one */
+
 /* Serial-bus mode starts at the write that changes the lines: from then on
    nothing may stall the emulated CPU (1541 data bits are not handshaked),
    so IRQs are masked and pixel drawing stops until the bus is quiet. */
@@ -893,7 +935,7 @@ static u64 iec_quiet_ms = 1000;     /* /cia?quiet=ms: bus quiet time that ends s
 static void iec_log(char kind, u8 value, u64 clk, u64 at_tick);
 /* Trace a timed access with its slip: when its bus cycle really started,
    relative to its target, in 19.2 MHz ticks. */
-static void iec_log_timed(char kind, u8 value, u64 clk, s64 slip)
+RK_BUS_CODE static void iec_log_timed(char kind, u8 value, u64 clk, s64 slip)
 {
     if (!iec_trace_on) return;
     const u64 g = clk - slip_prev_clk; slip_prev_clk = clk;
@@ -1026,7 +1068,7 @@ static volatile int reset_test_req;   /* 1 with a pulse, 2 without (control) */
 static unsigned reset_test_res;   /* bit 16 done, bits 8-15 after, 0-7 before */
 static unsigned quiet_mode = 3;   /* 2.12: no pause (late reads -96% in Codeboys) */
 static u64 quiet_skips;            /* debug: pauses skipped by quiet_mode */
-static inline void bus_quiet_on(u64 clk, bool dd00 = true)
+RK_BUS_CODE static inline void bus_quiet_on(u64 clk, bool dd00 = true)
 {
 #ifdef RK_MC
     if (iec_active && (quiet_mode == 3 || (quiet_mode == 1 && !dd00))) { quiet_skips++; return; }
@@ -1161,7 +1203,7 @@ static inline u64 job_target(unsigned i)
 {
     return job_t0 + (job_steps[i].at - (job_steps[i].kind == 'R' ? jiffy_early : 0)) * pmu_hz / c64_hz;
 }
-static void job_do(void)
+RK_BUS_CODE static void job_do(void)
 {
     const unsigned i = job_step++;
     const u64 target = job_target(i), clk = job_clk + job_steps[i].at;
@@ -1182,14 +1224,16 @@ static void job_do(void)
 /* The emulation is at clk: whatever the job should have done by then. */
 static inline void job_catch_up(u64 clk) { while (job_on && job_clk + job_steps[job_step].at <= clk) job_do(); }
 
+static u32 keys_slow, keys_slow_us, keys_early, keys_early_last;       /* menu keyboard scan, see key_column() */
 static u32 keys_late[4], keys_unsure, keys_misread;                       /* $DC00/$DC01 readings that were not confirmed */
 extern "C" int c64_in_bit(void);
 static u32 edge_shifts;          /* the program was moved later after a late read, see io_read */
 static bool edge_shift_on = true;               /* debug: /cia?edge=0|1 */
 static u32 lost_window = ~0u, dd00_rewrites;   /* debug, see below */
-static u8 io_read(void *, u16 addr, u64 clk)
+RK_BUS_CODE static u8 io_read(void *, u16 addr, u64 clk)
 {
     if (!bus_ours) return 0xff;
+    if (addr == 0xdd00) iec_used_at = pmu();
     if (job_on && addr == 0xdd00) job_catch_up(clk);
     jiffy_done(clk);
     if (ahead_have && addr == 0xdd00 && !ahead_real) {
@@ -1294,7 +1338,7 @@ static u8 io_read(void *, u16 addr, u64 clk)
    then puts these back. */
 static u8 sid_shadow[32], sid2_shadow[32], cia1_shadow[16];   /* sid2: the second real SID */
 
-static void io_write(void *, u16 addr, u8 value, u64 clk)
+RK_BUS_CODE static void io_write(void *, u16 addr, u8 value, u64 clk)
 {
     if (!bus_ours) return;
     bool written = false;
@@ -1320,6 +1364,7 @@ static void io_write(void *, u16 addr, u8 value, u64 clk)
         if (pulled != iec_last_out) {
             iec_last_out = pulled;
             iec_change_clk = clk;
+            iec_used_at = pmu();
             iec_enter();
         }
     }
@@ -1371,16 +1416,18 @@ static void refresh_sid(void)
     static unsigned r;
     if (!sid_refresh || !bus_ours || iec_active) return;
     if (++r > 0x18) r = 0;
+    bus_crit_enter();
     bus_quiet_on(~0ull, false);
     rad_poke(u16(0xd400 + r), sid_shadow[r]);
     if (c64_sid2()) rad_poke(u16(c64_sid2() + r), sid2_shadow[r]);
     bus_quiet_off();
+    bus_crit_leave();
     sid_refreshes++;
 }
 /* JiffyDOS receives a byte. In LOAD the drive times it from the write before
    the last one (12 cycles earlier): use that one's timing, also when the last
    write slipped by a cycle. */
-static bool io_jiffy_byte(void *, bool first, u64 end)
+RK_BUS_CODE static bool io_jiffy_byte(void *, bool first, u64 end)
 {
     if (!jiffy_early || !iec_active || !iec_locked || !bus_ours) return false;
     if (first) {
@@ -1393,7 +1440,7 @@ static bool io_jiffy_byte(void *, bool first, u64 end)
     jiffy_bytes++;
     return true;
 }
-static bool io_jiffy_load(void *, u8 a, u64 clk)
+RK_BUS_CODE static bool io_jiffy_load(void *, u8 a, u64 clk)
 {
     if (!job_use || !jiffy_early || !iec_active || !iec_locked || !bus_ours || t0_clk != clk) return false;
     job_t0 = t0_ticks; job_clk = clk; job_a = a; job_wrote = 0; job_step = 0;
@@ -1405,7 +1452,7 @@ static bool io_jiffy_load(void *, u8 a, u64 clk)
 /* Do the read when there is no time left to emulate another cycle (about 12
    ticks; the read can start up to 8 ticks after the target). Starting early
    costs time the program's next write may need. */
-static bool io_read_ahead(void *, u64 clk)
+RK_BUS_CODE static bool io_read_ahead(void *, u64 clk)
 {
     if (clk == ~0ull) {              /* a JiffyDOS byte is being done */
         if (job_on && (!iec_active || !bus_ours)) job_on = false;
@@ -1430,8 +1477,10 @@ static int io_lag(void *, u64 clk)
 {
     return int(s64(pmu() - t0_ticks - clk_to_ticks(clk)) / s64(pmu_hz / 1000000));
 }
+static volatile int nv_nolines;     /* test: the lines are not read */
 static void io_lines(void *, bool *irq, bool *nmi)
 {
+    if (__builtin_expect(nv_nolines, 0)) { *irq = *nmi = false; return; }
     if (quiet_hold && c64_clock() > quiet_hold_clk) bus_quiet_release();
     rad_lines(irq, nmi);
 }
@@ -1550,6 +1599,12 @@ struct Machine {
             (unsigned long long)gap_clk[(gap_n - 4) & 7], gap_us[(gap_n - 4) & 7], (unsigned long long)gap_clk[(gap_n - 3) & 7], gap_us[(gap_n - 3) & 7],
             (unsigned long long)gap_clk[(gap_n - 2) & 7], gap_us[(gap_n - 2) & 7], (unsigned long long)gap_clk[(gap_n - 1) & 7], gap_us[(gap_n - 1) & 7]);
         CString tail;
+        tail.Format("\"menu_keys\":[%u,%u,%u,\"%06X\"],", keys_slow, keys_slow_us, keys_early, keys_early_last);
+        out.Append((const char *)tail);
+        tail.Format("\"pal_fail_us\":%u,", rk_pal_fail_us);
+        out.Append((const char *)tail);
+        tail.Format("\"iec_pal\":[%u,%u,%u,%u],", unsigned(iec_pal_ms), iec_pal_sent, iec_pal_us, iec_pal_wait_ms);
+        out.Append((const char *)tail);
         tail.Format("\"network_boot\":1,\"network_boot_protocol\":2,\"boot_id\":\"%s\","
             "\"image_version\":\"%s\",\"image_target\":\"%s\",\"boot_staged\":%u,\"boot_pending\":%u,"
             "\"staged_crc32\":\"%08X\",\"staged_bytes\":%u}\n", boot_id, RK_BOOT_IMAGE_VERSION,
@@ -2253,6 +2308,136 @@ if (!break_out) {
             text.Append("}}\n");
             }
             emu_resume();
+        } else if (!strcmp(path, "/nvic")) {
+            /* The picture on the C64's own VIC-II too: ?on=0|1, ?delay=cycles; POST token. */
+            char token[40];
+            if (GetRequestMethod() != HTTPRequestMethodPost || !form_field(body, "token", token, sizeof token)
+                || strcmp(token, RK_DIAG_TOKEN) || !m.running) return HTTPBadRequest;
+            bool ok = true;
+            if (const char *q = strstr(params, "lead=")) nv_lead = parse_num(q + 5, 10) & 255;
+            if (const char *q = strstr(params, "step=")) c64_serial_step = parse_num(q + 5, 10) & 63;
+            if (const char *q = strstr(params, "gate=")) nv_gate = q[5] == '1';
+            if (const char *q = strstr(params, "off=")) nv_off = q[4] == 'm' ? -int(parse_num(q + 5, 10) & 7) : int(parse_num(q + 4, 10) & 7);   /* off=m1: one earlier */
+            if (const char *q = strstr(params, "lim=")) rad_nv_limit = parse_num(q + 4, 10);
+            char which[80] = ""; unsigned wrong = 0;
+            if (strstr(params, "chk=1") && nv_running) wrong = nv_check(which, sizeof which);
+            if (const char *q = strstr(params, "delay=")) (drive_enabled ? nv_delay_drive : nv_delay_plain) = parse_num(q + 6, 10) & 0x3fff;
+            if (const char *q = strstr(params, "on=")) {
+                if (!emu_pause(5000)) return HTTPRequestTimeout;
+                nv_want = q[3] == '1';
+                ok = nv_set(nv_want);
+                emu_resume();
+            }
+            if (strstr(params, "ram=1") && nv_running) {      /* is the real RAM right? */
+                if (!emu_pause(5000)) return HTTPRequestTimeout;
+                CString found; nv_ram_check(found);
+                emu_resume();
+                *type = "application/json"; text = found;
+            } else if (strstr(params, "late=")) {             /* late=0: count from now on */
+                text.Format("while BA was low: %u, beginnings put right: %u\n", rad_nv_ba, rad_nv_early); if (strstr(params, "late=0")) rad_nv_ba = rad_nv_early = 0;
+                for (unsigned i = 0; i < 0x42; i++) if (nv_reg_n[i]) { CString e; e.Format("%s%02X %u %u\n", i < 0x40 ? "D0" : i == 0x40 ? "colour " : "RAM ", i, nv_reg_n[i], nv_reg_late[i]); text.Append(e); }
+                for (unsigned i = 0; i < 32; i++) { const auto &l = nv_late_log[i]; if (!l.a) continue; const unsigned pl = c64_ntsc ? 65 : 63; CString e; e.Format("late %04X line %u cycle %u q %u rep %u ba %u\n", l.a, l.cyc / pl, l.cyc % pl, l.q, l.rep, l.ba); text.Append(e); }
+                if (strstr(params, "late=0")) { memset(nv_reg_n, 0, sizeof nv_reg_n); memset(nv_reg_late, 0, sizeof nv_reg_late); memset(nv_late_log, 0, sizeof nv_late_log); nv_lates = 0; }
+                *type = "text/plain";
+            } else {
+            CString odd;
+            for (unsigned i = 0; i < 16; i++) { CString e; e.Format("%08x ", nv_odd[i]); odd.Append(e); }
+            CString moved;
+            if (const char *q = strstr(params, "hold=")) {
+                /* Test: what delays core 3? bit 0: core 0 stands still, bit 1: core 2 does not read the lines. */
+                const unsigned what = parse_num(q + 5, 10);
+                if (what & 2) nv_nolines = 1;
+                if (what & 1) EnterCritical(FIQ_LEVEL);
+                const u32 m0 = nv_moved; const u64 p0 = nv_st.pushed, t0 = pmu();
+                if (what & 1) while (pmu() - t0 < pmu_hz * 3 / 2) { }
+                else CTimer::SimpleMsDelay(1500);
+                const u32 m1 = nv_moved; const u64 p1 = nv_st.pushed;
+                if (what & 1) LeaveCritical();
+                nv_nolines = 0;
+                wrong = m1 - m0;
+                CString e; e.Format("held %u: moved %u of %llu", what, m1 - m0, (unsigned long long)(p1 - p0));
+                strncpy(which, e, sizeof which - 1);
+            }
+            for (unsigned i = 0; i < 16; i++) { CString e; e.Format("%u ", nv_moved_lines[i]); moved.Append(e); }
+            text.Format("{\"ok\":%u,\"on\":%d,\"running\":%d,\"delay\":%u,\"pushed\":%llu,\"written\":%llu,\"dropped\":%llu,\"scrubbed\":%llu,\"late\":%llu,\"late_max_us\":%llu,\"repeats\":%llu,\"aligns\":%u,\"align_bad\":%u,\"err_cycles\":%d,\"blanked\":%u,\"tracks\":[%u,%u,%u,%u],\"addr_late\":%u,\"too_short\":%u,\"where\":[%u,%u],\"nv_us\":%u,\"idle_us\":%u,\"now_us\":%u,\"odd\":\"%s\",\"cycles\":[%u,%u,%u,%u,%u,%u,%u,%u],\"moved\":%u,\"when\":[%u,%u,%u,%u,%u,%u,%u,%u],\"lines\":\"%s\",\"phase\":%d,\"drift\":%d,\"wrong\":%u,\"which\":\"%s\"}\n",
+                        unsigned(ok), rk_nv_on, nv_running, nv_delay, (unsigned long long)nv_st.pushed, (unsigned long long)nv_st.written, (unsigned long long)nv_st.dropped,
+                        (unsigned long long)nv_st.scrubbed, (unsigned long long)nv_st.late, (unsigned long long)(nv_st.late_max * 1000000 / pmu_hz), (unsigned long long)nv_st.repeats,
+                        nv_st.aligns, nv_st.align_bad, int(nv_st.err_last * s64(c64_hz) / s64(pmu_hz)), nv_st.blanked, nv_tracks[0], nv_tracks[1], nv_tracks[2], nv_tracks[3], rad_nv_late, rad_nv_short, rad_nv_where[0], rad_nv_where[1], unsigned(nv_busy * 1000000 / pmu_hz), unsigned(drive_idle_ticks * 1000000 / pmu_hz), unsigned(pmu() * 1000000 / pmu_hz), (const char *)odd, nv_cycles[0], nv_cycles[1], nv_cycles[2], nv_cycles[3], nv_cycles[4], nv_cycles[5], nv_cycles[6], nv_cycles[7], nv_moved, nv_when[0], nv_when[1], nv_when[2], nv_when[3], nv_when[4], nv_when[5], nv_when[6], nv_when[7], (const char *)moved, nv_phase, int(nv_drift), wrong, which);
+            nv_st.late_max = 0;
+            }
+        } else if (!strcmp(path, "/victest")) {
+            /* The C64's own VIC-II: ?on=0|1|2 display off, on, on with 8
+               sprites; ?rounds=N, each of 4 KB written and checked; ?run=1 one byte
+               per bus cycle; ?show=1 the emulated picture's memory and
+               registers go to it, and it stays on. POST token. */
+            char token[40];
+            if (GetRequestMethod() != HTTPRequestMethodPost || !form_field(body, "token", token, sizeof token)
+                || strcmp(token, RK_DIAG_TOKEN) || !m.running) return HTTPBadRequest;
+            auto arg = [&](const char *k, unsigned d) { const char *p = strstr(params, k); return p ? unsigned(parse_num(p + strlen(k), 10)) : d; };
+            const unsigned on = arg("on=", 0), run = arg("run=", 0), show = arg("show=", 0);
+            unsigned rounds = arg("rounds=", 0); if (rounds > 400) rounds = 400;
+            if (!emu_pause(5000)) return HTTPRequestTimeout;
+            static u8 buf[4096]; u32 hist[8] = { 0 };
+            unsigned bad = 0, misread = 0, stray = 0, shown = 0; CString list;
+            /* No CString while interrupts are masked: Circle's heap stops the kernel then. */
+            struct Miss { u16 a, ns; u8 want, got; } miss[12];
+            static u16 ns_of[4096]; memset(ns_of, 0, sizeof ns_of);
+            const unsigned min_ns = arg("min=", 0); u32 repeats = 0;
+            u64 wt = 0;
+            auto quiet = [&](bool q) { if (q) { bus_crit_enter(); bus_quiet_on(~0ull); } else { bus_quiet_off(); bus_crit_leave(); } };
+            auto put = [&](u16 a, const u8 *d, unsigned n, bool fast) {
+                for (unsigned i = 0; i < n; i += 256) {
+                    const unsigned k = n - i < 256 ? n - i : 256;
+                    quiet(true); const u64 t = pmu();
+                    if (fast) repeats += rad_poke_run(u16(a + i), d + i, k, 1, hist, ns_of + (i & 4095), min_ns);
+                    else for (unsigned j = 0; j < k; j++) rad_poke(u16(a + i + j), d[i + j]);
+                    wt += pmu() - t; quiet(false);
+                }
+            };
+            auto check = [&](u16 a, const u8 *d, unsigned n, unsigned &count) {
+                for (unsigned i = 0; i < n; i++) {
+                    if (!(i & 255)) quiet(true);
+                    u8 r = rad_peek(u16(a + i));
+                    if (r != d[i]) {
+                        const u8 r2 = rad_peek(u16(a + i)), r3 = rad_peek(u16(a + i));
+                        if (r2 == d[i] && r3 == d[i]) misread++;
+                        else { count++; if (shown < 12) miss[shown++] = { u16(a + i), ns_of[i & 4095], d[i], r2 }; }
+                    }
+                    if ((i & 255) == 255 || i == n - 1) quiet(false);
+                }
+            };
+            auto bw = [&](u16 a, u8 v) { bus_crit_enter(); rad_poke(a, v); bus_crit_leave(); };
+            auto blank = [&]() { for (unsigned t = 0; t < 2; t++) { bw(0xd01a, 0x00); bw(0xd015, 0x00); bw(0xd011, 0x0b); CTimer::SimpleMsDelay(45); } };
+            blank();
+            static u8 guard[4096];
+            for (unsigned i = 0; i < 4096; i++) guard[i] = u8(i * 7 + (i >> 8) * 13 + 1);
+            if (rounds) for (unsigned b = 0x8000; b < 0xa000; b += 4096) put(u16(b), guard, 4096, false);
+            const u8 *ram = c64_ram();
+            const u8 bank = u8(~(cia2_pra | ~cia2_ddra)) & 3;
+            if (show) {
+                put(u16(bank << 14), ram + (bank << 14), 16384, run);
+                for (unsigned i = 0; i < 1000; i++) buf[i] = mem_color_ram_vicii[i];
+                put(0xd800, buf, 1000, false);
+            }
+            if (on || show) {
+                if (show) for (unsigned r = 0; r < 0x2f; r++) if (r != 0x11 && r != 0x19 && r != 0x1a && r != 0x12) bw(u16(0xd000 + r), c64_vic_reg(r));
+                bw(0xd011, show ? c64_vic_reg(0x11) & 0x7f : 0x1b);
+                if (on == 2) { for (unsigned i = 0; i < 16; i += 2) { bw(u16(0xd000 + i), u8(30 + i * 14)); bw(u16(0xd001 + i), u8(50 + i * 12)); } bw(0xd017, 0xff); bw(0xd015, 0xff); }
+                CTimer::SimpleMsDelay(45);
+            }
+            wt = 0; memset(hist, 0, sizeof hist);
+            for (unsigned r = 0; r < rounds; r++) {
+                for (unsigned i = 0; i < 4096; i++) buf[i] = u8((i + r) * 0x5b + (i >> 8) * 3 + r * 17);
+                put(0xc000, buf, 4096, run);
+                check(0xc000, buf, 4096, bad);
+            }
+            if (rounds) for (unsigned b = 0x8000; b < 0xa000; b += 4096) check(u16(b), guard, 4096, stray);
+            if (!show) blank();
+            for (unsigned i = 0; i < shown; i++) { CString e; e.Format("%s\"%04X %02X>%02X %uns\"", i ? "," : "", unsigned(miss[i].a), miss[i].want, miss[i].got, unsigned(miss[i].ns)); list.Append(e); }
+            text.Format("{\"on\":%u,\"run\":%u,\"writes\":%u,\"bad\":%u,\"misread\":%u,\"stray\":%u,\"ns_per_write\":%u,\"bank\":%u,\"repeats\":%u,\"window\":[%u,%u,%u,%u,%u,%u,%u,%u],\"examples\":[%s]}\n",
+                        on, run, rounds * 4096, bad, misread, stray, rounds ? unsigned(wt * 1000000000ull / pmu_hz / (rounds * 4096)) : 0, bank, repeats,
+                        hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7], (const char *)list);
+            emu_resume();
         } else if (!strcmp(path, "/mc")) {
             /* Second core on/off: POST token; ?core1=0 (core 0 draws) or 1. */
             char token[40];
@@ -2292,6 +2477,8 @@ if (!break_out) {
             if (const char *q = strstr(params, "quiet=")) iec_quiet_ms = parse_num(q + 6, 10);
             if (const char *q = strstr(params, "held=")) iec_held_ms = parse_num(q + 5, 10);
             if (const char *q = strstr(params, "iecdraw=")) iec_draw_us = parse_num(q + 8, 10);
+            if (const char *q = strstr(params, "palx=")) rk_pal_exact = q[5] != '0';
+            if (const char *q = strstr(params, "ipal=")) { iec_pal_ms = parse_num(q + 5, 10); iec_pal_sent = iec_pal_us = iec_pal_wait_ms = 0; }
             if (const char *q = strstr(params, "qmode=")) quiet_mode = parse_num(q + 6, 10) & 3;
             if (const char *q = strstr(params, "pulse=")) { const unsigned ms = parse_num(q + 6, 10); if (ms >= 1 && ms <= 2000) reset_pulse_cycles = ms * (c64_hz / 1000); }
             if (const char *q = strstr(params, "resettest=")) { reset_test_res = 0; reset_test_req = q[10] == '2' ? 2 : 1; }
@@ -2477,7 +2664,7 @@ if (!break_out) {
                 const bool on = strstr(params, "drive=0") ? false : (img && !rc) || strstr(params, "drive=1") || drive_enabled;
                 if (!rc) {
                     const u8 pra = c64_set_drive(on);
-                    bus_crit_enter(); rad_poke(0xdd00, pra); bus_crit_leave();
+                    bus_crit_enter(); cia2_ddra = c64_real_ddra(); rad_poke(0xdd02, cia2_ddra); rad_poke(0xdd00, pra); bus_crit_leave();
                     iec_last_out = 0xff;
                 }
                 emu_resume();
@@ -2735,34 +2922,76 @@ public:
        Two-core build: rk-draw-mc.c assigns them per line; core 0 uploads
        the ones marked dirty. One-core build: entries 16-31. Never called
        inside a drawing window: the mailbox call takes a while. */
-    void update_lut()
+    /* Returns whether nothing is left to send. */
+    bool update_lut()
     {
+#ifdef RK_MC
+        /* At most one upload in 10 ms, with all new colours together: with
+           one per colour in quick succession the firmware refused some, and
+           the screen kept wrong colours even after a restart over the
+           network (3.32 test 1). */
+        static u64 last;
+        {
+            bool any = false;
+            for (unsigned w = 0; w < 8; w++) any |= rk_pal_dirty[w] != 0;
+            if (any && last && pmu() - last < pmu_hz / 100) return false;
+        }
+#endif
         CBcmFrameBuffer *fb = screen.GetFrameBuffer();
         auto put = [fb](unsigned e, u32 c) {   /* c = 0xRRGGBB */
             fb->SetPalette32(u8(e), ((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16) | 0xff000000u);
         };
 #ifdef RK_MC
         bool any = false;
+        static u32 taken[8];
         for (unsigned w = 0; w < 8; w++) {
             if (!rk_pal_dirty[w]) continue;
             const u32 bits = __atomic_exchange_n(&rk_pal_dirty[w], 0u, __ATOMIC_ACQUIRE);
             for (unsigned b = 0; b < 32; b++)
                 if (bits & (1u << b)) put(w * 32 + b, rk_pal_rgb[w * 32 + b]);
+            taken[w] |= bits;
             any = true;
         }
         /* Circle sends all 256 entries each time, so a failed mailbox call
            is repaired by the next one; retry until one succeeds instead of
            waiting for the next new colour (pure green stayed black). */
         static bool retry;
-        if (any || retry) {
+        if (any || (retry && pmu() - last >= pmu_hz / 100)) {
+            const u64 since = (pmu() - last) / (pmu_hz / 1000000);
             retry = !fb->UpdatePalette();
-            if (retry) rk_pal_upload_fails++;
+            last = pmu();
+            if (retry) { rk_pal_upload_fails++; if (since < 0xffffffffu) rk_pal_fail_us = u32(since); }
+            else for (unsigned w = 0; w < 8; w++) if (taken[w]) { __atomic_fetch_or(&rk_pal_sent[w], taken[w], __ATOMIC_RELEASE); taken[w] = 0; }
         }
+        return !retry;
 #else
-        if (lut_serial == c64_palette_serial) return;
+        if (lut_serial == c64_palette_serial) return true;
         lut_serial = c64_palette_serial;
         for (unsigned i = 0; i < 16; i++) put(16 + i, c64_palette_rgb[i]);
         fb->UpdatePalette();
+        return true;
+#endif
+    }
+
+    /* Core 0 in serial-bus mode: new colours, once the lines are at rest
+       (iec_pal_ms). `since`: when the first of them was seen, or 0. */
+    void iec_palette(u64 &since)
+    {
+#ifdef RK_MC
+        if (!since) {
+            bool any = false;
+            for (unsigned w = 0; w < 8; w++) any |= rk_pal_dirty[w] != 0;
+            if (!any) return;
+            since = pmu();
+        }
+        const u64 used = iec_used_at, now = pmu();
+        if (!iec_pal_ms || now < used || now - used < iec_pal_ms * (pmu_hz / 1000)) return;
+        if (!update_lut()) return;
+        const u32 us = u32((pmu() - now) / (pmu_hz / 1000000)), wait = u32((now - since) / (pmu_hz / 1000));
+        since = 0;
+        iec_pal_sent++;
+        if (us > iec_pal_us) iec_pal_us = us;
+        if (wait > iec_pal_wait_ms) iec_pal_wait_ms = wait;
 #endif
     }
 
@@ -3292,6 +3521,8 @@ public:
         strncpy(disk_name[u], nm, sizeof disk_name[u] - 1); disk_name[u][sizeof disk_name[u] - 1] = 0;
         disk_path[u][0] = 0;
         if (file && strlen(path) < sizeof disk_path[u]) strcpy(disk_path[u], path);
+        FILINFO i;
+        if (file && f_stat(path, &i) == FR_OK && (i.fattrib & AM_RDO)) drive_unit[u]->set_protect(true);
     }
 
     /* Stock or JiffyDOS KERNAL (and emulated 1541 DOS); resets the C64. */
@@ -3722,6 +3953,8 @@ public:
     }
     void set_real_pra(u8 pra)
     {
+        cia2_ddra = c64_real_ddra();
+        bus_w(0xdd02, cia2_ddra);
         bus_w(0xdd00, pra);
         cia2_pra = pra;
         iec_last_out = 0xff;
@@ -3790,13 +4023,13 @@ public:
     Key read_key()
     {
         if (rad_button()) return KEY_BACK;
-        bus_w(0xdc00, 0xff);
+        key_column(0xff);
         const u8 joy = u8(~bus_r(0xdc00) | ~bus_r(0xdc01)) & 0x1f;
-        bus_w(0xdc00, 0xfe); const u8 c0 = ~bus_r(0xdc01);
-        bus_w(0xdc00, 0xfd); const u8 c1 = ~bus_r(0xdc01);
-        bus_w(0xdc00, 0xbf); const u8 c6 = ~bus_r(0xdc01);
-        bus_w(0xdc00, 0x7f); const u8 c7 = ~bus_r(0xdc01);
-        bus_w(0xdc00, 0xff);
+        key_column(0xfe); const u8 c0 = ~bus_r(0xdc01);
+        key_column(0xfd); const u8 c1 = ~bus_r(0xdc01);
+        key_column(0xbf); const u8 c6 = ~bus_r(0xdc01);
+        key_column(0x7f); const u8 c7 = ~bus_r(0xdc01);
+        key_column(0xff);
         const bool shift = (c1 & 0x80) || (c6 & 0x10);
         if ((joy & 0x01) || ((c0 & 0x80) && shift)) return KEY_UP;
         if ((joy & 0x02) || (c0 & 0x80)) return KEY_DOWN;
@@ -3999,6 +4232,7 @@ public:
             rad_reset_pulse(reset_pulse_cycles);
             bus_crit_leave();
         }
+        nv_regs_lost = 1;
         for (u16 r = 0xd400; r <= 0xd418; r++) { bus_w(r, 0); sid_shadow[r & 0x1f] = 0; }
         if (const u16 b = c64_sid2()) for (u16 r = 0; r <= 0x18; r++) { bus_w(b + r, 0); sid2_shadow[r] = 0; }
         memset(cia1_shadow, 0, sizeof cia1_shadow);
@@ -4028,6 +4262,24 @@ public:
         keys_unsure++;
         return 0xff;
     }
+    /* Select keyboard columns (0 bits). CIA1's outputs only pull high
+       weakly, and they are joystick port 2 as well: with a controller there
+       the column before can stay low for a while, and its keys show in this
+       one too (cursor down as left SHIFT: up). So wait until $DC00 reads
+       back what was written, and 20 us at least; 60 us at most, as a held
+       joystick direction keeps its line low. */
+    static void key_column(u8 v)
+    {
+        const u64 us = pmu_hz / 1000000, t = pmu();
+        bus_w(0xdc00, v);
+        if (key_r(0xdc00) != v) {
+            keys_slow++;
+            while (key_r(0xdc00) != v && pmu() - t < 60 * us) { }
+            const u32 took = u32((pmu() - t) / us);
+            if (took > keys_slow_us) keys_slow_us = took;
+        }
+        while (pmu() - t < 20 * us) { }
+    }
     UceKey scan_key()
     {
         UceKey k = { UK_NONE, 0, false };
@@ -4035,7 +4287,7 @@ public:
         if (m.menu_close) { m.menu_close = false; k.code = UK_MENU; return k; }
         if (usbin_take_events(USBIN_MENU)) { k.code = UK_MENU; return k; }
         if (const unsigned b = usbin_mouse_buttons()) { k.code = b & 1 ? UK_RETURN : UK_STOP; return k; }
-        bus_w(0xdc00, 0xff);
+        key_column(0xff);
         const u8 joy = u8((u8(~key_r(0xdc00) | ~key_r(0xdc01)) | usbin_joy(1) | usbin_joy(2)) & 0x1f);
         if (joy & 0x01) { k.code = UK_UP; return k; }
         if (joy & 0x02) { k.code = UK_DOWN; return k; }
@@ -4043,7 +4295,14 @@ public:
         if (joy & 0x08) { k.code = UK_RIGHT; return k; }
         if (joy & 0x10) { k.code = UK_RETURN; return k; }
         u8 c[8];
-        for (unsigned i = 0; i < 8; i++) { bus_w(0xdc00, u8(~(1u << i))); c[i] = u8(~key_r(0xdc01)); }
+        for (unsigned i = 0; i < 8; i++) {
+            const u8 v = u8(~(1u << i));
+            bus_w(0xdc00, v);
+            const u8 early = u8(~key_r(0xdc01));         /* only counted: what a reading without the wait gives */
+            key_column(v);
+            c[i] = u8(~key_r(0xdc01));
+            if (early != c[i]) { keys_early++; keys_early_last = i << 16 | u32(early) << 8 | c[i]; }
+        }
         bus_w(0xdc00, 0xff);
         for (unsigned i = 0; i < 8; i++) c[i] |= u8(usbin_matrix() >> (i * 8));
         const bool shift = (c[1] & 0x80) || (c[6] & 0x10);
@@ -4522,6 +4781,7 @@ public:
             if (unit) { if (!k.set_drive2(true)) return no(err, n, no_second); return 0; }
             k.set_drive(true);
             if (run) {
+                c64_clear_ram();            /* Pirates shows garbage when it finds its own remains */
                 k.reset_c64();
                 k.type_load(k.pending_type);
                 k.pending_type_frames = 150;
@@ -4647,6 +4907,8 @@ public:
             strncpy(o, drive_unit[unit]->has_disk() ? Kernel::disk_name[unit] : "", n - 1); o[n - 1] = 0;
         }
         void unmount_disk() override { Kernel::forget_disk(unit); }
+        void protect_disk(bool on) override { drive_unit[unit]->set_protect(on); }
+        bool disk_protected() override { return drive_unit[unit]->is_protected(); }
         bool disk_changed() override { return drive_unit[unit]->has_disk() && drive_unit[unit]->disk_dirty(); }
         bool disk_busy() override { drive_status ds; drive_unit[unit]->get_status(&ds); return ds.motor; }
         const char *disk_file() override { return Kernel::disk_path[unit]; }
@@ -4903,6 +5165,7 @@ public:
         void set_time(bool ask) override { k.time_set(ask); if (ask) for (int i = 0; i < 300 && (i < 3 || nt_info()->state == NT_ASKING); i++) { k.service_network(); CTimer::SimpleMsDelay(10); } }
         void time_text(char *o, unsigned n) override { k.time_text(o, n); }
         void set_hdmi_sync(bool on) override { hdmi_sync.want = on; }
+        void set_c64_video(bool on) override { nv_want = on; }
         bool composite_out() override { return tv.composite; }
         /* config.txt gets one line more, once; the rest is a file of ours. */
         bool set_tv_out(int kind, char *err, unsigned n) override
@@ -5251,6 +5514,7 @@ public:
             RestResult r = drive_unit[u]->insert(d, n, err, en) ? REST_BAD_FORMAT : REST_OK;
             if (r == REST_OK) {
                 note_disk(path, file && mode != REST_UNLINKED, u);
+                if (mode == REST_READONLY) drive_unit[u]->set_protect(true);
                 api_disk[u] = file && mode == REST_READWRITE ? DISK_KEEP : DISK_DROP; api_serial[u] = disk_serial[u];
                 if (!*drive_unit[u]->enabled && !turn_on(u)) r = REST_NO_ROM;
             }
@@ -5422,21 +5686,21 @@ public:
             plain(rom[i], !f[0] ? host.default_rom(i) : !strcmp(f, "C64") ? "From the C64" : base, sizeof rom[i]);
         }
         read_soc();
-        out.Format("{\"version\":\"%s\",\"dhcp\":%u,\"up\":%u,\"fps\":%u,\"temp\":%u,\"lowvolt\":%u,\"menu\":%u,\"jammed\":%u,\"vol\":%u,\"cart\":\"%s\",\"reu\":%u,\"mhz\":%u,\"share\":%u,\"dolphin\":%u,\"columns\":%u,\"printer\":[%u,%u,%u,%u,%u,\"%s\"],\"modem\":%d,\"line\":\"%s\",\"mrx\":%u,\"mtx\":%u,\"time\":\"%s\",\"ntp\":[%u,%u,%u],"
+        out.Format("{\"version\":\"%s\",\"dhcp\":%u,\"up\":%u,\"fps\":%u,\"temp\":%u,\"lowvolt\":%u,\"menu\":%u,\"jammed\":%u,\"vol\":%u,\"cart\":\"%s\",\"reu\":%u,\"mhz\":%u,\"share\":%u,\"c64video\":%u,\"dolphin\":%u,\"columns\":%u,\"printer\":[%u,%u,%u,%u,%u,\"%s\"],\"modem\":%d,\"line\":\"%s\",\"mrx\":%u,\"mtx\":%u,\"time\":\"%s\",\"ntp\":[%u,%u,%u],"
                    "\"rom\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"],"
                    ,
                    RK_DIAG_VERSION, unsigned(net.GetConfig()->IsDHCPUsed()), CTimer::Get()->GetUptime(), m.fps_x10, m.temp_c, unsigned(m.throttled & 1), unsigned(m.menu_open),
-                   unsigned(c64_get_stats()->jammed), volumes(), cart, reu_get_size(), c64_get_turbo(), unsigned(c64_bus_shared()), unsigned(dolphin_on), c64_get_80() == 2 ? 80u : 40u, unsigned(c64_printer()), unsigned(ui.settings.printer_type), prn_stat.bytes, prn_stat.pages, prn_stat.failed, prn_stat.file, c64_modem(), modem_line, modem_stat.rx, modem_stat.tx, clock_now, nt_info()->asked, nt_info()->answered, nt_info()->delay_ms, rom[0], rom[1], rom[2], rom[3], rom[4]);
+                   unsigned(c64_get_stats()->jammed), volumes(), cart, reu_get_size(), c64_get_turbo(), unsigned(c64_bus_shared()), unsigned(nv_want), unsigned(dolphin_on), c64_get_80() == 2 ? 80u : 40u, unsigned(c64_printer()), unsigned(ui.settings.printer_type), prn_stat.bytes, prn_stat.pages, prn_stat.failed, prn_stat.file, c64_modem(), modem_line, modem_stat.rx, modem_stat.tx, clock_now, nt_info()->asked, nt_info()->answered, nt_info()->delay_ms, rom[0], rom[1], rom[2], rom[3], rom[4]);
         for (int u = 0; u < DRIVES; u++) {
             const drive_ops &d = *drive_unit[u];
             drive_status ds;
             d.get_status(&ds);
             plain(disk, ds.disk ? disk_name[u] : "", sizeof disk);
             CString t;
-            t.Format("%s{\"type\":%u,\"no\":%d,\"on\":%u,\"rom\":%u,\"disk\":%u,\"name\":\"%s\",\"changed\":%u,\"hd\":%u,\"own\":%u,\"half\":%u,\"tracks\":%u,\"motor\":%u,\"led\":%u,\"write\":%u",
+            t.Format("%s{\"type\":%u,\"no\":%d,\"on\":%u,\"rom\":%u,\"disk\":%u,\"name\":\"%s\",\"changed\":%u,\"hd\":%u,\"own\":%u,\"half\":%u,\"tracks\":%u,\"motor\":%u,\"led\":%u,\"write\":%u,\"protect\":%u",
                      u ? ",\"drive2\":" : "\"drive\":",
                      d.is_1581() ? 1581 : 1541, d.get_device(), unsigned(*d.enabled), unsigned(have_drive_rom() || rom_1581_ok), unsigned(ds.disk), disk, unsigned(ds.disk && d.disk_dirty()), unsigned(d.is_hd()), unsigned(disk_path[u][0] != 0),
-                     ds.halftrack, unsigned(ds.tracks), unsigned(ds.motor), unsigned(ds.led), unsigned(ds.writing));
+                     ds.halftrack, unsigned(ds.tracks), unsigned(ds.motor), unsigned(ds.led), unsigned(ds.writing), unsigned(d.is_protected()));
             out.Append(t);
             if (!u || *d.enabled)
                 for (unsigned w = 0; w < 2; w++) {
@@ -5868,6 +6132,7 @@ public:
             if (what[6] == 'n' && c64_get_80() < 0) return no("This KERNAL has no 80 columns.");
             c64_set_80(what[6] == 'n'); return 0;
         }
+        if (!strcmp(what, "c64videoon") || !strcmp(what, "c64videooff")) { nv_want = ui.settings.c64_video = !what[10]; return 0; }
         if (!strcmp(what, "shareoff")) { set_bus_share(false); return 0; }
         if (!strcmp(what, "shareon")) { set_bus_share(true); return 0; }
         if (!strcmp(what, "driveoff")) { set_drive(false); return 0; }
@@ -5946,7 +6211,7 @@ public:
             note_disk(name, strchr(name, ':') != nullptr);
             if (!drive_enabled) set_drive(true);
             if (!strcmp(what, "diskrun")) {
-                web_restart();
+                c64_clear_ram(); web_restart();
                 type_load(pending_type);
                 web_type_frames = 150;
             }
@@ -6146,6 +6411,7 @@ public:
         if (s.hdmi_audio) sound_on(true);
         if (s.composite) { vicii_kawari_set_color_mode(1); vicii_color_update_palette(nullptr); }
         hdmi_sync.want = s.hdmi_sync != 0;
+        nv_want = s.c64_video != 0;
         if (s.tv_out == TV_PAL60) tv_colour(true, true);
         c64_set_80(s.columns80 != 0);
         time_set(false);
@@ -6261,7 +6527,7 @@ public:
         bool button_was_down = rad_button(), freeze_wait = false;
         u64 button_at = 0;
         while (!m.boot_commit && !emu_stop && !released) {
-            /* Leave serial-bus mode after a quarter second of quiet, but
+            /* Leave serial-bus mode after iec_quiet_ms (a second), but
                not while the C64 still holds ATN, CLK or DATA low (a transfer
                is only paused while the drive reads a block). Ten seconds is
                the limit either way. Outside the mode, core 0 may pause the
@@ -6294,6 +6560,7 @@ public:
             report_busy += fe0 - f0;
             report_frames++;
             if (iec_active) hs_shift = 0; else t0_ticks += hs_take_shift();
+            nv_frame_end();
             hs_frame_tick = t0_ticks + clk_to_ticks(c64_clock());
             __atomic_store_n(&emu_frame_seq, emu_frame_seq + 1, __ATOMIC_RELEASE);
             asm volatile("sev" ::: "memory");   /* wake core 0: new picture */
@@ -6470,22 +6737,54 @@ public:
                 usbin_release_all();         /* no reports until it is over */
                 asm volatile("msr daifset, #2" ::: "memory");
                 const bool sounding = m.sound && m.sound->IsActive();
+                u64 pal_since = 0;
                 while (*(volatile bool *)&iec_active && !m.boot_commit && !emu_menu_req)
                 {
                     if (sounding) m.sound->serial_poll();
+                    iec_palette(pal_since);
                     if (!(iec_draw_us && draw_in_windows(seen_frame)))
                         asm volatile("wfe" ::: "memory");   /* timer event every 107 us */
+                }
+                if (pal_since) {                /* not sent: the normal way does it now */
+                    const u32 wait = u32((pmu() - pal_since) / (pmu_hz / 1000));
+                    if (wait > iec_pal_wait_ms) iec_pal_wait_ms = wait;
                 }
                 if (sounding) m.sound->serial_end();
                 asm volatile("msr daifclr, #2" ::: "memory");
                 iec_parked += pmu() - parked;
+            }
+            /* The picture on the native VIC-II: every round here uses the
+               peripheral bus, which delays core 3's writes now and then (a
+               line's colour then changes a cycle late). So only between two
+               pictures; what the C64's program waits for at once. */
+            static u64 net_busy;
+            if (rk_nv_on && ucinet_sending()) net_busy = pmu() + pmu_hz / 50;
+            /* Packets are waiting to be sent: no pauses until 20 ms after the
+               last one. Each packet takes some rounds, and nothing is received
+               while there are more: with 500 rounds a second the data streams
+               shut out the whole network. */
+            if (rk_nv_on && !emu_menu_req && pmu() >= net_busy) {
+                static u64 next_round;
+                const u64 t = pmu();
+                const bool wanted = uci_pending() || uci.abort || ucinet_stat.open;
+                if (wanted || !nv_gate ? t < next_round : !nv_unseen(t)) {
+                    /* Interrupts too only when no write is queued, but after two
+                       milliseconds in any case. */
+                    if (nv_gate) asm volatile("msr daifset, #2" ::: "memory");
+                    asm volatile("wfe" ::: "memory");
+                    while (nv_gate && nv_running && nv_waiting() && !uci_pending() && pmu() - t < pmu_hz / 500)
+                        for (const u64 w = pmu(); pmu() - w < pmu_hz / 250000; ) { }      /* a look every 4 us: looking all the time held core 3 up too */
+                    asm volatile("msr daifclr, #2; isb" ::: "memory");
+                    continue;
+                }
+                next_round = t + pmu_hz / 500;
             }
             service_network();
             play_step();
             ucinet_step();
             uci_run();
             modem_step();
-            if (!*(volatile bool *)&iec_active) { save_tick(); api_tick(); rom_copy_tick(); hdmi_sync.step(); prn_step(2048, CTimer::Get()->GetClockTicks() / 1000); }
+            if (!*(volatile bool *)&iec_active) { save_tick(); api_tick(); rom_copy_tick(); nv_tick(); hdmi_sync.step(); prn_step(2048, CTimer::Get()->GetClockTicks() / 1000); }
             if (panic_req) CLogger::Get()->Write("test", LogPanic, "asked for over the network");
             if (usb_replug && !iec_active) {
                 const bool had = has_kbd() || has_mouse();

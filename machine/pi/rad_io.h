@@ -26,12 +26,23 @@ bool rad_takeover(bool reset_c64);
 /* One physical bus cycle. Callers mask IRQs around these. */
 /* Generic-timer tick at which the last rad_peek/rad_poke bus cycle began. */
 extern u64 rad_sync_tick;
+/* The routines for accesses to the C64's bus lie together in memory (Makefile:
+   rad_io.o right before kernel.o, where the section comes first). Apart, they
+   could share lines of the instruction cache; then one had to be fetched again
+   in the middle of a bus cycle (3.34: loads from a real drive hung while an
+   internal one was on, only because other code had grown). */
+#define RK_BUS_CODE __attribute__((section(".text.rkbus")))
 u8 rad_peek(u16 addr);
+extern u32 rad_nv_where[2], rad_nv_limit, rad_nv_late, rad_nv_short;
+extern u64 rad_nv_tick;              /* when the last one's bus cycle began */
+extern u32 rad_nv_early, rad_nv_ba;
+unsigned rad_nv_write(u16 addr, u8 value, u64 aim = 0, bool watch = false);   /* repeats short writes; follows on without a gap if it can */
 extern unsigned rad_read_late;
 void rad_set_fast_clock(bool ntsc);   /* shorter bus cycles: 978 instead of 1015 ns */
 void rad_set_arm_mhz(u32 mhz);       /* rescale bus timings to the real ARM clock */
 u32 rad_get_arm_mhz(void);
 void rad_poke(u16 addr, u8 value);
+unsigned rad_poke_run(u16 addr, const u8 *data, unsigned n, unsigned step, u32 *hist, u16 *ns_of, unsigned min_ns);
 extern unsigned rad_write_min_ns;
 extern u32 rad_write_window, rad_write_hist[8], rad_write_repeats, rad_sid_hist[8], rad_sid_repeats;
 /* Raw GPIO levels: IRQ (GPIO4) and NMI (GPIO0 with MPLEX_SEL low). */

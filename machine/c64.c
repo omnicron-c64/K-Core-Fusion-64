@@ -30,6 +30,8 @@ CLOCK kawari_glue_vic_irq_clk;
 uint8_t mem_ram[65536];
 uint8_t *mem_chargen_rom_ptr;
 uint8_t mem_color_ram_vicii[1024];
+int rk_nv_on;
+void (*rk_nv_push)(uint16_t a, uint8_t v);
 extern int kawari_glue_frame_done;
 void kawari_vicii_init(void);
 void kawari_vicii_video(void);
@@ -517,6 +519,16 @@ static bool bus_shared, bus_atn, bus_clk, bus_real, bus_in, bus_out;   /* bus_re
 static uint8_t bus_bits; static int bus_nbits;
 static inline bool real_port_on(void) { return !drive_enabled || (bus_shared && (bus_atn || bus_real)); }
 static inline uint8_t real_pra(void) { return real_port_on() ? (uint8_t)(cia2_pra | (bus_out ? 0x20 : 0)) : (uint8_t)(cia2_pra & ~0x38); }
+/* The same for the direction register: loaders also drive the lines through it,
+   and an input bit would pull the real line low (the CIA's pull-ups). */
+static uint8_t real_ddra_sent, real_pra_sent;
+/* While a program talks to an internal drive it is told the time more often:
+   else it is far behind at every read of the port, and the C64 waits for it. */
+unsigned c64_serial_step = 4;
+#define SERIAL_NEAR 2000u
+static uint64_t serial_near_clk;
+static uint64_t real_sent_clk[2];                /* when, $DD00 and $DD02; 0: not known */
+static inline uint8_t real_ddra(void) { return real_port_on() ? cia2_ddra : (uint8_t)(cia2_ddra | 0x38); }
 static inline uint8_t internal_pins(void) { return bus_shared && bus_real && !bus_atn ? (uint8_t)(cia2_pins() & ~0x30) : (uint8_t)(cia2_pins() | (bus_in ? 0x20 : 0)); }
 static void bus_follow(void)
 {
@@ -581,6 +593,7 @@ uint8_t rk_cia_port_read(int n, int reg)
     if (drive_enabled && n == 1 && reg == 0) {
         /* Emulated drive: the serial bus is internal, the real port is not read. */
         uint8_t v;
+        serial_near_clk = maincpu_clk + SERIAL_NEAR;
         if (!real_port_on()) v = drives_port_read(maincpu_clk);
         else if (bus_atn) v = bus_poll();
         else { stats.io_reads++; PROF(ext, v = io.read(io.ctx, 0xdd00, maincpu_clk)); }
@@ -751,6 +764,7 @@ static void io_write(uint16_t a, uint8_t v)
         if (turbo_reg_at(a)) { turbo_reg_write(a, v); return; }
         if ((a & 0x3f) == 0x3f) kawari_touched = true;
         vicii_store(a, v);
+        if (__builtin_expect(rk_nv_on, 0) && a < 0xd02f) rk_nv_push(a, v);
         return;
     case 0x4: case 0x5: case 0x6: case 0x7:
         if ((a & 0x0fff) == 0x07ff) {
@@ -770,6 +784,7 @@ static void io_write(uint16_t a, uint8_t v)
         PROF(ext, io.write(io.ctx, (uint16_t)(0xd400 | (a & 0x1f)), v, maincpu_clk));
         return;
     case 0x8: case 0x9: case 0xa: case 0xb:
+        if (__builtin_expect(rk_nv_on, 0) && mem_color_ram_vicii[a & 0x3ff] != (v & 0x0f)) rk_nv_push(a, v & 0x0f);
         mem_color_ram_vicii[a & 0x3ff] = v & 0x0f;
         return;
     case 0xc:
@@ -812,9 +827,25 @@ static void io_write(uint16_t a, uint8_t v)
             const uint8_t before = real_pra();
             if (bus_shared) { if (bus_atn) bus_out = !(drives_port_read(maincpu_clk) & 0x20); bus_follow(); }
             drives_port_write(maincpu_clk, internal_pins());
-            if ((a & 0x0f) == 0x0) v = real_pra();
-            else if (real_pra() != before) { stats.io_writes++; io.write(io.ctx, 0xdd00, real_pra(), maincpu_clk); }
+            if ((a & 0x0f) == 0x0) {
+                v = real_pra();
+                if (real_ddra() != real_ddra_sent) { real_ddra_sent = real_ddra(); stats.io_writes++; io.write(io.ctx, 0xdd02, real_ddra_sent, maincpu_clk); }
+            } else {
+                if (real_pra() != before) { stats.io_writes++; io.write(io.ctx, 0xdd00, real_pra(), maincpu_clk); }
+                v = real_ddra();
+            }
+            /* Only for the internal drives: the real chip mostly holds this
+               value already, and every write costs real time. Now and then all
+               the same, should one have got lost. */
+            uint8_t *const sent = (a & 0x0f) == 0x0 ? &real_pra_sent : &real_ddra_sent;
+            uint64_t *const when = &real_sent_clk[(a & 0x0f) >> 1];
+            if (!real_port_on() && !c64_cia_real && v == *sent && *when && maincpu_clk - *when < 20000) return;
+            *when = maincpu_clk;
+            /* Picture on the native VIC-II: its bank too in step with the rest. */
+            if (rk_nv_on && !bus_shared && !c64_cia_real) { *sent = v; rk_nv_push((uint16_t)(0xdd00 | (a & 0x0f)), v); return; }
         }
+        if ((a & 0x0f) == 0x2) real_ddra_sent = v;
+        else if ((a & 0x0f) == 0x0) real_pra_sent = v;
         if ((a & 0x0f) < 4 || c64_cia_real) {
             stats.io_writes++;
             PROF(ext, io.write(io.ctx, (uint16_t)(0xdd00 | (a & 0x0f)), v, maincpu_clk));
@@ -961,6 +992,8 @@ static inline void mem_write(uint16_t a, uint8_t v)
         uint8_t p = port_lines();
         if ((p & 3) && (p & 4)) { io_write(a, v); return; }
     }
+    /* Not the RAM under $D000-$DFFF: on the real bus these addresses are the chips. */
+    if (__builtin_expect(rk_nv_on, 0) && a >= 0x200 && (a >> 12) != 0xd && mem_ram[a] != v) rk_nv_push(a, v);
     mem_ram[a] = v; /* writes under ROM land in RAM */
 }
 
@@ -1202,6 +1235,7 @@ void c64_reset(void)
         /* Unlike a real short board, the emulated drive resets with the C64. */
         bus_real = bus_in = bus_out = false; bus_nbits = -1;
         if (bus_shared) bus_follow();
+        real_sent_clk[0] = real_sent_clk[1] = 0;
         drives_reset(maincpu_clk, internal_pins());
         cable_sync();
     }
@@ -1276,7 +1310,7 @@ uint64_t c64_run_frame(uint64_t max_cycles)
            enough. With the real CIAs in use, every instruction. */
         if (c64_cia_real || maincpu_clk >= lines_next_clk) {
             bool pi, pn;
-            lines_next_clk = maincpu_clk + 32;
+            lines_next_clk = maincpu_clk + (maincpu_clk < serial_near_clk ? c64_serial_step : 32);
             turbo_pace();
             if (__builtin_expect(cart_freeze_req, 0)) { cart_freeze_req = 0; turbo_hold_until = maincpu_clk + 20 * TURBO_HOLD; c80_freeze(); cart_freeze_start(); }   /* 1 s: freezers count on 1 MHz */
             if (drive_enabled) drives_time(maincpu_clk);
@@ -1349,6 +1383,7 @@ uint8_t c64_set_drive(bool on)
 {
     if (!on) drives_enable(1, false, 0, 0);           /* the second only runs beside the first */
     drives_enable(0, on, maincpu_clk, internal_pins());
+    real_sent_clk[0] = real_sent_clk[1] = 0;
     cable_sync();
     return real_pra();
 }
@@ -1359,12 +1394,24 @@ void c64_set_drive2(bool on) { drives_enable(1, on && drive_enabled, maincpu_clk
 uint8_t c64_share_bus(bool on)
 {
     bus_shared = on; bus_real = bus_in = bus_out = false; bus_nbits = -1;
+    real_sent_clk[0] = real_sent_clk[1] = 0;
     bus_atn = (cia2_pins() & 0x08) != 0; bus_clk = (cia2_pins() & 0x10) != 0;
     return real_pra();
 }
 bool c64_bus_shared(void) { return bus_shared; }
+/* To be written to the real $DD02 together with the values of the two above. */
+uint8_t c64_real_pra(void) { return real_pra_sent = real_pra(); }
+uint8_t c64_real_ddra(void) { return real_ddra_sent = real_ddra(); }
 bool c64_bus_real(void) { return real_port_on() && !bus_atn; }
 const c64_stats *c64_get_stats(void) { return &stats; }
+unsigned c64_vic_bank(void) { return vicii.vbank_phi2; }
+/* The last line keeps its number for the first cycle of the next picture
+   (vicii.start_of_frame), and just there c64_run_frame() can end. */
+unsigned c64_raster_pos(void) { return (vicii.start_of_frame ? 0 : vicii.raster_line * (c64_ntsc ? 65 : 63)) + vicii.raster_cycle; }
+bool c64_ba_low(void) { return ba_low != 0; }
+/* The picture is one that only a Kawari can make. */
+bool c64_kawari_picture(void) { return vicii.hires_enabled || vicii_enhanced_mc_char(); }
+uint8_t c64_vic_reg(unsigned r) { return vicii.regs[r & 0x3f]; }
 uint8_t *c64_ram(void) { return mem_ram; }
 uint8_t c64_screen_page(void)
 {

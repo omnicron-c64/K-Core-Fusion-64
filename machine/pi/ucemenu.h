@@ -45,6 +45,7 @@ enum { UCE_ROM_KERNAL, UCE_ROM_BASIC, UCE_ROM_CHAR, UCE_ROM_1541, UCE_ROM_1581, 
 struct UceSettings {
     int scheme;            /* 0-5, UCE's colour schemes */
     int composite;         /* palette: 0 RGB, 1 composite (YUV) */
+    int c64_video;         /* the picture on the C64's own VIC-II too */
     int hdmi_sync;         /* HDMI picture rate as the C64's (50.12 or 59.83 Hz) */
     int status_text;       /* the line of technical text below the picture (HDMI) */
     int tv_out;            /* what the Pi sends, from the next start on: 0 as config.txt says, see tvout.h */
@@ -194,6 +195,8 @@ public:
     virtual bool printer_eject(char *name, unsigned n) = 0;
     virtual void disk_name(char *out, unsigned n) = 0;   /* "" for none */
     virtual void unmount_disk() = 0;
+    virtual void protect_disk(bool on) = 0;              /* write protection, until the next disk */
+    virtual bool disk_protected() = 0;
     virtual bool disk_changed() = 0;                     /* written to and not saved */
     virtual bool disk_busy() = 0;                        /* the motor is on */
     virtual const char *disk_file() = 0;                 /* the file it came from, or "" */
@@ -256,6 +259,7 @@ public:
     virtual bool composite() = 0;
     virtual void set_composite(bool on) = 0;
     virtual void set_hdmi_sync(bool on) = 0;
+    virtual void set_c64_video(bool on) = 0;
     virtual bool composite_out() = 0;                         /* the 3.5 mm jack is in use, not HDMI */
     virtual bool set_tv_out(int kind, char *err, unsigned n) = 0;
     virtual const char *video_now() = 0;                      /* the picture made now: "PAL" or "NTSC" */

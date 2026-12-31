@@ -69,7 +69,8 @@ endif
 MC_OBJS = shadow-draw.o
 MC_DEF = -DRK_MC
 endif
-OBJS = $(KERNEL_OBJ) ucemenu.o cfgfile.o restapi.o usbinput.o audio.o resid-unity.o rad_io.o gpio_defs.o lowlevel_arm64.o $(MACHINE_OBJS) $(MC_OBJS) core1.o web.o diskio.o filetree.o usbwatch.o bootlog.o ucinet.o ftpclient.o ftphost.o ftpserver.o ftpdhost.o stream.o $(USBMASS)/usbmassdevice.o $(HTTPD)/httpdaemon.o $(FATFS_OBJS)
+# rad_io.o right before the kernel: see RK_BUS_CODE in rad_io.h.
+OBJS = rad_io.o $(KERNEL_OBJ) ucemenu.o cfgfile.o restapi.o usbinput.o audio.o resid-unity.o gpio_defs.o lowlevel_arm64.o $(MACHINE_OBJS) $(MC_OBJS) core1.o web.o diskio.o filetree.o usbwatch.o bootlog.o ucinet.o ftpclient.o ftphost.o ftpserver.o ftpdhost.o stream.o $(USBMASS)/usbmassdevice.o $(HTTPD)/httpdaemon.o $(FATFS_OBJS)
 LIBS = $(CIRCLEHOME)/addon/SDCard/libsdcard.a \
        $(CIRCLEHOME)/lib/usb/libusb.a $(CIRCLEHOME)/lib/input/libinput.a \
        $(CIRCLEHOME)/lib/fs/libfs.a $(CIRCLEHOME)/lib/net/libnet.a \

@@ -292,14 +292,14 @@ static uint8_t drive_bus_in_at(uint64_t t16)
 static uint8_t gcr[HALFTRACKS][TRACK_MAX];
 static uint16_t gcr_len[HALFTRACKS];
 static bool disk_in, disk_dirty;
+static volatile bool disk_protect;    /* the notch is covered */
 static unsigned disk_bytes;           /* size of the .d64 it came from; 0 = .g64 */
 static uint8_t disk_speed[HALFTRACKS];   /* .g64 speed zones */
 
 static unsigned halftrack = 36;       /* track 18 */
 static uint32_t bitpos;               /* position on the current track, in bits */
-static unsigned rot_acc;              /* 16 MHz ticks toward the next bit cell */
 static uint16_t shreg;                /* read shift register */
-static unsigned ones, bitcnt;
+static unsigned bitcnt;
 static bool sync_on;
 static uint8_t wbyte;
 
@@ -309,7 +309,7 @@ static inline bool soe(void) { return (via2.pcr & 0x0e) == 0x0e; }          /* C
 
 static inline uint8_t via2_pb_in(void)
 {
-    uint8_t pb = 0x10;                                 /* writable */
+    uint8_t pb = disk_protect ? 0 : 0x10;              /* the light barrier at the notch */
     if (!(sync_on && !write_mode())) pb |= 0x80;       /* SYNC is active low */
     return pb;
 }
@@ -325,51 +325,119 @@ static void byte_ready(void)
     if (soe()) dcpu.p |= P_OVERFLOW;                   /* SO pin */
 }
 
-/* One bit cell passes under the head. */
-static inline void rotate_bit(void)
+/* The read circuit, after VICE's rotation_1541_gcr() (src/drive/rotation.c),
+   but from event to event instead of tick by tick. Times are ticks of the
+   drive's 16 MHz clock.
+
+   The disk turns five times a second, whatever the program sets as density:
+   that gives the time of a stored bit (cell_len). A 1 is a flux change; it
+   restarts the counters UE7 and UF4. UE7 counts 13 to 16 ticks (density), UF4
+   counts UE7's overflows: a bit goes into the shift register at its 2nd, 6th,
+   10th... and is a 1 for the 2nd, 18th... only. Without a flux change for some
+   18 us the amplifier sees noise. Copy protections use all of this: wrong
+   densities, half tracks, places without any signal. */
+static int32_t cell_len, cell_in;    /* length of a stored bit, time to the next one; 1/4096 ticks */
+static int shift_in = 32, shift_p = 16;         /* time to the next shift; UE7's period it was calculated with */
+static unsigned shift_n;              /* shifts since the last flux change */
+static int noise_in;                  /* time to the next false flux change */
+static uint32_t noise_seed = 0x1234abcd;
+
+static void cell_set(void)
 {
-    const unsigned len = gcr_len[halftrack];
-    const unsigned nbits = len ? len * 8u : 6250u * 8u;
-    if (bitpos >= nbits) bitpos = 0;
-    uint8_t *t = gcr[halftrack];
+    const unsigned len = gcr_len[halftrack] ? gcr_len[halftrack] : 6250;
+    cell_len = (int32_t)((400000u << 12) / len);
+    if (cell_in > cell_len) cell_in = cell_len;
+}
+static inline unsigned noise(unsigned range)
+{
+    noise_seed ^= noise_seed << 13; noise_seed ^= noise_seed >> 17; noise_seed ^= noise_seed << 5;
+    return (noise_seed >> 16) % range;
+}
+static inline void flux(void) { shift_in = 2 * shift_p; shift_n = 0; }
+
+/* A bit goes into (or, writing, comes out of) the shift register. */
+static inline void shift(void)
+{
+    shift_in += 4 * shift_p;
+    shreg = (uint16_t)(shreg << 1 | !(shift_n++ & 3));
     if (write_mode()) {
-        if (len) {
+        if (gcr_len[halftrack] && !disk_protect) {
+            uint8_t *t = gcr[halftrack];
             const uint8_t m = (uint8_t)(0x80 >> (bitpos & 7));
             if (wbyte & 0x80) t[bitpos >> 3] |= m; else t[bitpos >> 3] &= (uint8_t)~m;
             disk_dirty = true;
         }
+        if (++bitpos >= (gcr_len[halftrack] ? gcr_len[halftrack] : 6250) * 8u) bitpos = 0;
+        cell_in = cell_len - (2 << 12);
         wbyte = (uint8_t)(wbyte << 1);
-        sync_on = false; ones = 0;
+        sync_on = false;
         if (++bitcnt == 8) {
             bitcnt = 0;
             wbyte = (uint8_t)(via2.ora | ~via2.ddra);  /* next byte from the CPU */
             byte_ready();
         }
     } else {
-        const unsigned b = len ? (t[bitpos >> 3] >> (7 - (bitpos & 7))) & 1 : 0;
-        shreg = (uint16_t)(shreg << 1 | b);
-        if (b) { if (ones < 16) ones++; } else ones = 0;
-        if (ones >= 10) { sync_on = true; bitcnt = 0; }
-        else {
-            if (sync_on) { sync_on = false; bitcnt = 0; }
-            if (++bitcnt == 8) {
-                bitcnt = 0;
-                via2.pa_in = (uint8_t)shreg;
-                byte_ready();
-            }
+        sync_on = (shreg & 0x3ff) == 0x3ff;
+        if (sync_on) bitcnt = 0;
+        else if (++bitcnt == 8) {
+            bitcnt = 0;
+            via2.pa_in = (uint8_t)shreg;
+            byte_ready();
         }
     }
+}
+
+/* The next stored bit reaches the head. */
+static inline void next_cell(void)
+{
+    const unsigned len = gcr_len[halftrack];
+    cell_in += cell_len;
+    if (write_mode()) return;                          /* shift() moves on */
+    if (bitpos >= (len ? len : 6250) * 8u) bitpos = 0;
+    if (len && gcr[halftrack][bitpos >> 3] & (0x80 >> (bitpos & 7))) { flux(); noise_in = 289 + (int)noise(31); }
     bitpos++;
+}
+
+static void __attribute__((noinline)) rotate_events(void)
+{
+    int left = 16;
+    for (;;) {
+        int t = (cell_in + 4095) >> 12;
+        if (shift_in < t) t = shift_in;
+        if (noise_in < t) t = noise_in;
+        if (t > left) break;
+        left -= t; shift_in -= t; noise_in -= t;
+        cell_in -= t << 12;                            /* 0 or up to a tick less when it is due */
+        if (shift_in <= 0) shift();
+        if (noise_in <= 0) {
+            /* The next bit comes anywhere within a bit's time. The number of bits
+               in such a place has to differ from turn to turn: V-MAX (Rambo III,
+               Fortress) waits for the turn where its unsynchronised boot track
+               falls on a byte boundary, Cyan's loader (Lazer Tag, track 32)
+               wants to see different bytes. The 6 ticks less give a few bits
+               more in all: RapidLok (Pirates) wants 256 to 287 bytes between the
+               sync marks of track 36 and spoils its own loader otherwise, which
+               happened every third time without them (VICE counts one or two
+               bytes more than that, too). But Fortress waits for a turn with at
+               most one bit too many: with 8 ticks that takes half a minute. */
+            if (!write_mode()) { flux(); shift_in = 1 + (int)noise(4u * (unsigned)shift_p - 6); }
+            noise_in = 33 + (int)noise(120);
+        }
+        if (cell_in <= 0) next_cell();
+    }
+    shift_in -= left; noise_in -= left; cell_in -= left << 12;
 }
 
 static inline void rotate(void)
 {
     if (!motor_on() || !disk_in) return;
-    /* bit cell: 52, 56, 60 or 64 ticks of 16 MHz for rates 3..0 */
-    const unsigned rate = ((via2.orb | ~via2.ddrb) >> 5) & 3;
-    const unsigned cell = (16u - rate) * 4u;
-    rot_acc += 16;
-    while (rot_acc >= cell) { rot_acc -= cell; rotate_bit(); }
+    const int p = 16 - (((via2.orb | ~via2.ddrb) >> 5) & 3);
+    if (__builtin_expect(p != shift_p, 0)) {           /* the overflow under way still has the old length */
+        shift_in += (shift_in - 1) / shift_p * (p - shift_p);
+        shift_p = p;
+    }
+    if (shift_in > 16 && cell_in > 16 << 12 && noise_in > 16) { shift_in -= 16; cell_in -= 16 << 12; noise_in -= 16; }
+    else rotate_events();
 }
 
 /* Motor and head events for the drive sounds (audio.cpp). When nobody
@@ -387,20 +455,21 @@ static void sound_event(uint8_t kind, uint8_t val, int8_t dir)
     __atomic_store_n(&dq_head, h + 1, __ATOMIC_RELEASE);
 }
 
-/* Head stepper: phase +1 moves in (higher track), -1 out. */
-static uint8_t step_phase;
+/* Head stepper: the coil pulls the head to the next position of its phase. The
+   phase of a position is fixed by the mechanics (phase 0 at track 1, where the
+   ROM's bump ends): track 18 is phase 2. Epyx' loader relies on it (Winter
+   Edition, L.A. Crackdown): it sets phases 1 and 2 and has to be on track 18
+   still. The opposite coil does not move the head. */
 static void stepper(uint8_t pb)
 {
-    const uint8_t ph = pb & 3;
+    const unsigned d = ((pb & 3) - (halftrack - 2)) & 3;
     const unsigned old_len = gcr_len[halftrack] ? gcr_len[halftrack] : 6250;
-    if (ph == ((step_phase + 1) & 3)) sound_event(DQ_STEP, (uint8_t)halftrack, 1);
-    else if (ph == ((step_phase - 1) & 3)) sound_event(DQ_STEP, (uint8_t)halftrack, -1);
-    if (ph == ((step_phase + 1) & 3) && halftrack < HALFTRACKS - 1) halftrack++;
-    else if (ph == ((step_phase - 1) & 3) && halftrack > 2) halftrack--;
-    else if (ph == step_phase) return;
-    step_phase = ph;
+    if (d == 1) { sound_event(DQ_STEP, (uint8_t)halftrack, 1); if (halftrack < HALFTRACKS - 1) halftrack++; }
+    else if (d == 3) { sound_event(DQ_STEP, (uint8_t)halftrack, -1); if (halftrack > 2) halftrack--; }
+    else return;
     /* keep the angular position */
     bitpos = (uint32_t)((uint64_t)bitpos * (gcr_len[halftrack] ? gcr_len[halftrack] : 6250) / old_len);
+    cell_set();
 }
 
 #ifdef WDLOG
@@ -614,8 +683,9 @@ static void drive_reset_now(void)
     memset(dram, 0, sizeof dram);
     par_reset();
     drv_cpu_init(&dcpu, &dmachine);
-    bitcnt = ones = 0; sync_on = false; rot_acc = 0;
-    step_phase = (uint8_t)(halftrack & 3);
+    bitcnt = 0; sync_on = false; shreg = 0;
+    shift_p = 16; cell_in = 0; flux(); noise_in = 300; cell_set();
+    stepper(3);                             /* the port's pull-ups; the ROM goes on to phase 0: the head follows */
     via_set_ca1(&via1, c64_out & 1);
     sound_event(DQ_MOTOR, motor_on(), 0);   /* on until the ROM sets up the port */
 }
@@ -673,9 +743,28 @@ static inline void evq_apply_due(void)
    core to the other (drive_relax; not set on a PC, where each has a thread). */
 #if DRIVE_UNIT == 0
 void (*drive_relax_fn)(void);
+void (*volatile drive_slot_fn)(void);
+uint64_t drive_slot_at;
 #endif
 extern void (*drive_relax_fn)(void);
-static inline void relax(void) { if (drive_relax_fn) drive_relax_fn(); }
+/* Other timed work of core 3 (the picture on the native VIC-II), looked at
+   between two drive cycles and while waiting. It must not call relax(). */
+extern void (*volatile drive_slot_fn)(void);
+extern uint64_t drive_slot_at;                   /* timer tick from which it wants to be called: this comes up to 2 million times a second */
+static inline uint64_t slot_now(void)
+{
+#ifdef __aarch64__
+    uint64_t t; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t)); return t;
+#else
+    return 0;
+#endif
+}
+static inline void slot(void)
+{
+    void (*const f)(void) = drive_slot_fn;
+    if (__builtin_expect(f != 0, 0) && slot_now() >= drive_slot_at) f();
+}
+static inline void relax(void) { slot(); if (drive_relax_fn) drive_relax_fn(); }
 /* This drive's time for the other one. A drive that waits itself (for the C64,
    for a lock) or is off must not be waited for. */
 uint64_t drive_now(void)
@@ -711,11 +800,24 @@ unsigned drive_lag(void) { const uint64_t p = pub_clk, d = dclk; return p > d ? 
    changes between them. Reading the bus waits for the other one's time. */
 #define AHEAD_MAX 32u
 
+uint64_t drive_idle_ticks;                   /* test: time core 3 had nothing to do for this drive (one drive on) */
+static uint64_t idle_from;
+static inline uint64_t idle_now(void)
+{
+#ifdef __aarch64__
+    uint64_t t; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t)); return t;
+#else
+    return 0;
+#endif
+}
 static uint64_t run_limit;                   /* it may run to here without looking at the C64's or the other drive's time */
 /* Core 3, before each drive bus cycle. */
 static inline void drive_gate(void)
 {
     if (!drive_threaded || starting) return;
+    /* Reading the timer is slow: while the drive is busy only every fourth cycle. */
+    static unsigned turn;
+    if (!(++turn & 3)) slot();
     for (;;) {
         if (__builtin_expect(hold_req != 0, 0)) {
             __atomic_store_n(&done_clk, dclk, __ATOMIC_RELEASE);
@@ -735,7 +837,12 @@ static inline void drive_gate(void)
             continue;
         }
         const uint64_t p = __atomic_load_n(&pub_clk, __ATOMIC_ACQUIRE);
-        if (p != gate_target) { gate_target = p; continue; }
+        if (p != gate_target) {
+            if (idle_from) { drive_idle_ticks += idle_now() - idle_from; idle_from = 0; }
+            gate_target = p;
+            continue;
+        }
+        if (!idle_from) idle_from = idle_now();
         __atomic_store_n(&done_clk, dclk, __ATOMIC_RELEASE);   /* caught up: core 2 may read */
         relax();
     }
@@ -1066,6 +1173,7 @@ int drive_insert(const uint8_t *img, unsigned bytes, char *err, unsigned err_len
 {
     drive_lock();
     const int r = drive_insert_now(img, bytes, err, err_len);
+    if (!r) disk_protect = fdd81.protect = false;
     drive_unlock();
     return r;
 }
@@ -1127,6 +1235,7 @@ static int drive_insert_now(const uint8_t *img, unsigned bytes, char *err, unsig
     disk_in = true;
     disk_dirty = false;
     bitpos = 0;
+    cell_set();
     return 0;
 }
 
@@ -1421,6 +1530,8 @@ void drive_blank_d64(uint8_t *out, const char *name, const char *id)
     b[256 + 1] = 0xff;                                /* empty directory sector */
 }
 void drive_set_dirty(void) { disk_dirty = true; }
+void drive_set_protect(bool on) { drive_lock(); disk_protect = fdd81.protect = on; drive_unlock(); }
+bool drive_is_protected(void) { return disk_in && disk_protect; }
 bool drive_is_g64(void) { return !model81 && !disk_bytes; }
 
 void drive_eject(void) { drive_lock(); disk_in = false; if (model81) d81_eject(); memset(gcr_len, 0, sizeof gcr_len); drive_unlock(); }
@@ -1478,6 +1589,7 @@ const drive_ops drive_ops_table = {
     drive_c64_port_read, drive_c64_read_end, drive_c64_read_start,
     drive_wants_core, drive_lag,
     mon_peek, mon_poke, &dcpu,
+    drive_set_protect, drive_is_protected,
 };
 #if DRIVE_UNIT == 0
 uint8_t drive_a_pulls(uint64_t t) { return drive_pulls(t); }      /* for the second drive */
